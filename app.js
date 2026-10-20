@@ -1936,7 +1936,8 @@
   function renderProfile() {
     const signedIn = !!account;
     $.profileGuestSection.classList.toggle("hidden", signedIn || !BACKEND_URL);
-    if (!signedIn && BACKEND_URL) GoogleAuth.mount($.profileGuestSection);
+    // Google's script (~90 KB) loads only once a Google button is actually on screen.
+    if (!signedIn && BACKEND_URL && activeTab === "profile") GoogleAuth.mount($.profileGuestSection);
     [$.profileAccountSection, $.profileSyncSection, $.deviceSection, $.profileListsBtn].forEach((x) => {
       x.classList.toggle("hidden", !signedIn);
     });
@@ -1948,7 +1949,7 @@
     // Not linked to Google yet: the account lives only in this device's storage — offer the fix.
     const offerGoogle = !account.googleLinked && GoogleAuth.available();
     $.googleLinkSection.classList.toggle("hidden", !offerGoogle);
-    if (offerGoogle) GoogleAuth.mount($.googleLinkSection);
+    if (offerGoogle && activeTab === "profile") GoogleAuth.mount($.googleLinkSection);
     if (document.activeElement !== $.usernameInput) $.usernameInput.value = name;
     updateSaveNameBtn();
     $.syncStatusText.innerHTML = "";
@@ -2002,6 +2003,36 @@
   window.addEventListener("popstate", () => {
     if (inShopHistory()) switchTab("lists");
     else if (activeTab === "lists") switchTab("home");
+  });
+
+  /* ---------- Keyboard (desktop) ----------
+   * Esc closes the top sheet, or leaves the shopping view; "/" jumps to the add-item field.
+   */
+  document.addEventListener("keydown", (e) => {
+    if (e.defaultPrevented || e.isComposing || e.altKey || e.ctrlKey || e.metaKey) return;
+    const typing = !!(e.target.closest && e.target.closest("input, textarea, select, [contenteditable='true']"));
+    const sheets = [...document.querySelectorAll(".modal-overlay:not(.hidden)")];
+    if (e.key === "Escape") {
+      if (isOpen($.confirmOverlay)) {
+        e.preventDefault();
+        hideConfirm();
+      } else if (sheets.length) {
+        e.preventDefault();
+        // Every sheet closes on a click on its backdrop (wireSheet): reuse that, onClose hooks included.
+        sheets[sheets.length - 1].dispatchEvent(new MouseEvent("click"));
+      } else if (typing) {
+        e.target.blur();
+      } else if (activeTab === "lists") {
+        e.preventDefault();
+        leaveShop();
+      }
+      return;
+    }
+    if (e.key === "/" && !typing && !sheets.length) {
+      e.preventDefault();
+      openShop();
+      $.newItemInput.focus();
+    }
   });
 
   function switchTab(tab) {

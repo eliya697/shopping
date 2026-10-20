@@ -912,7 +912,7 @@ body[data-tab="ai"] .toast-stack { bottom: calc(var(--nav-h) + 128px); } /* clea
   background: var(--input-bg);
   border-radius: var(--radius-sm);
   padding: 12px 14px;
-  font-size: 0.95rem;
+  font-size: 1rem; /* < 16px makes iPhone zoom in on focus */
   outline: none;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -1891,3 +1891,108 @@ img, svg { -webkit-user-drag: none; user-drag: none; }
 .item-main:active { opacity: 0.75; }
 .item-row.long-pressed .item-content { background: var(--glass-hover); }
 @media (prefers-reduced-motion: reduce) { .ripple { display: none; } }
+
+/* ======================================================================
+ * Larger screens. The phone layout above is the base; these only add room.
+ *   >= 700px  tablet: wider column, two-column dashboard
+ *   >= 1024px desktop: side rail instead of the dock, centered dialogs, wider views
+ * ====================================================================== */
+@media (min-width: 700px) {
+  #app { max-width: 760px; }
+  .home-body {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+  }
+  .home-body > * { margin-bottom: 0; }
+  .home-body > .list-hero { grid-column: 1; grid-row: 1 / span 2; }
+  .home-body > #familyCard { grid-column: 2; grid-row: 1; }
+  .home-body > .chef-card { grid-column: 2; grid-row: 2; }
+  .home-body > #homeListsSection { grid-column: 1; }
+  .home-body > .shortcut-grid { grid-column: 2; }
+}
+
+@media (min-width: 1024px) {
+  :root { --rail-w: 92px; --nav-h: 0px; }
+  body { padding-bottom: 0; }
+
+  /* Content centered on the screen, never under the rail. */
+  #app {
+    max-width: calc(1080px + 2 * (var(--rail-w) + 32px));
+    padding-inline: calc(var(--rail-w) + 32px);
+  }
+  .tab-body { padding: 12px 8px 40px; }
+  .home-header { padding-top: 28px; }
+
+  /* The dock becomes a vertical rail on the right (the start side in Hebrew). */
+  .bottom-nav {
+    left: auto;
+    right: 20px;
+    top: 50%;
+    bottom: auto;
+    transform: translateY(-50%);
+    width: var(--rail-w);
+    max-width: none;
+    height: auto;
+    grid-template-columns: 1fr;
+    grid-template-rows: repeat(3, 78px);
+    gap: 0;
+  }
+  .nav-indicator {
+    width: auto;
+    inset-inline: 6px;
+    bottom: auto;
+    height: 78px;
+    transform: translateY(calc(var(--i) * 100%));
+  }
+  [dir="ltr"] .nav-indicator { transform: translateY(calc(var(--i) * 100%)); }
+  .nav-btn { font-size: 0.76rem; gap: 5px; }
+  .nav-icon { font-size: 1.45rem; }
+
+  .home-body { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 20px; }
+
+  /* Shopping view and AI chat: a comfortable reading width, centered. */
+  #listsTab, #aiTab { width: 100%; max-width: 860px; margin-inline: auto; }
+  #listsTab .add-bar { padding-bottom: 20px; }
+
+  /* Profile: two balanced columns of setting groups. */
+  #profileTab .tab-body { column-count: 2; column-gap: 20px; }
+  #profileTab .tab-body > * { break-inside: avoid; }
+  #profileTab .app-version { column-span: all; }
+
+  /* Sheets open as centered dialogs. */
+  .modal-overlay { align-items: center; padding: 24px; }
+  .modal-sheet {
+    max-width: 540px;
+    max-height: min(86vh, 820px);
+    margin-bottom: 0;
+    box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5);
+    animation: popIn 0.22s cubic-bezier(0.34, 1.3, 0.64, 1);
+  }
+  .modal-sheet::before { display: none; }
+  .modal-header { padding-top: 16px; }
+
+  .toast-stack { bottom: 28px; }
+  .update-banner { bottom: 28px; }
+}
+
+/* Mouse and trackpad: hover feedback, visible keyboard focus, slim scrollbars. */
+@media (hover: hover) and (pointer: fine) {
+  .btn, .row-btn, .acc-row, .shortcut, .list-switcher, .nav-btn, .chip, .quick-chip,
+  .suggestion-chip, .share-opt, .cat-option, .add-btn, .field-btn {
+    transition: background-color 0.15s, color 0.15s, filter 0.15s, transform 0.1s;
+  }
+  .btn:hover, .add-btn:hover { filter: brightness(1.08); }
+  .row-btn:hover, label.row:hover, .acc-row:hover, .shortcut:hover, .list-switcher:hover,
+  .chip:hover, .quick-chip:hover, .suggestion-chip:hover, .cat-option:hover { background-color: var(--glass-hover); }
+  .nav-btn:hover:not(.active) { color: var(--text); }
+  .item-main { cursor: pointer; }
+  .item-row:hover .item-content { background: var(--glass-hover); }
+
+  * { scrollbar-width: thin; scrollbar-color: var(--glass-border) transparent; }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-thumb { background: var(--glass-border); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+  ::-webkit-scrollbar-track { background: transparent; }
+}
+:where(button, [role="button"], a, input, .switch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
