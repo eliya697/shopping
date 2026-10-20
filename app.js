@@ -179,7 +179,7 @@
     // tabs & profile
     "bottomNav", "profileGuestSection", "profileSyncBtn", "profileAccountSection", "profileSyncSection",
     "syncDetailText", "syncNowBtn", "profileListsBtn", "profileTemplatesBtn", "profileOrderBtn", "deviceSection",
-    "appVersion", "premiumBtn", "notifySwitch", "notifySub", "themeSwitch",
+    "appVersion", "premiumSection", "premiumBtn", "notifySwitch", "notifySub", "themeSwitch",
     // roles
     "profileRoleBadge", "ownerToolsSection", "adminDashboardBtn", "ownerOverlay",
     "closeOwnerBtn", "ownerEmailInput", "ownerKeyInput", "ownerStatus", "ownerClaimBtn",
@@ -1705,6 +1705,7 @@
     });
     // Regular users get no admin UI at all, not a disabled one.
     $.ownerToolsSection.classList.toggle("hidden", !owner);
+    $.premiumSection.classList.toggle("hidden", !owner);
   }
 
   function saveAdminSession(session) {
