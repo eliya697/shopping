@@ -1,0 +1,109 @@
+// Push notifications: who gets what, batching, and pruning dead subscriptions.
+// Runs on a temporary local database with a fake push sender (no network).
+const assert = require("assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "shop-push-"));
+process.env.DB_PATH = path.join(dir, "test.db");
+delete process.env.TURSO_DATABASE_URL;
+
+const store = require("../db");
+const { createNotifier, describeBatch } = require("../notify");
+
+const sub = (n) => ({ endpoint: `https://push.example.com/${n}`, p256dh: "BPk" + n, auth: "au" + n });
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+(async () => {
+  await store.init();
+
+  // Wording.
+  assert.equal(describeBatch("דנה", { added: ["חלב"], bought: [], finished: false }), 'דנה הוסיף/ה "חלב"');
+  assert.equal(describeBatch("דנה", { added: ["a", "b", "c", "d"], bought: [], finished: false }), "דנה הוסיף/ה 4 פריטים: a, b, c…");
+  assert.equal(describeBatch("דנה", { added: [], bought: ["x"], finished: true }), "דנה סיים/ה את הקניות 🎉");
+  assert.equal(describeBatch("דנה", { added: ["חלב"], bought: ["x", "y"], finished: false }), 'דנה הוסיף/ה "חלב" וקנה/תה 2 פריטים ✓');
+
+  const dana = await store.createUser("דנה");
+  const yossi = await store.createUser("יוסי");
+  const rina = await store.createUser("רינה");
+  await store.addMember(dana.listId, yossi.user.userId);
+  await store.savePushSubscription(dana.user.userId, sub("dana"));
+  await store.savePushSubscription(yossi.user.userId, sub("yossi-phone"));
+  await store.savePushSubscription(yossi.user.userId, sub("yossi-old"));
+  await store.savePushSubscription(rina.user.userId, sub("rina"));
+
+  const sent = [];
+  const notifier = createNotifier({
+    vapid: { publicKey: "test" },
+    batchMs: 50,
+    maxWaitMs: 1000,
+    send: async (subscription, payload, options) => {
+      sent.push({ endpoint: subscription.endpoint, payload, options });
+      return subscription.endpoint.endsWith("yossi-old") ? "gone" : "sent";
+    },
+  });
+
+  // Three quick adds by Dana -> one notification, to Yossi's devices only (not Dana, not Rina).
+  const ids = ["it-milk-0001", "it-bread-001", "it-eggs-0001"];
+  for (const [i, text] of ["חלב", "לחם", "ביצים"].entries()) {
+    await store.addItem(dana.listId, { itemId: ids[i], text, category: "misc", quantity: "", notes: "" }, dana.user.userId);
+    notifier.itemAdded(dana.listId, dana.user, ids[i]);
+  }
+  await wait(150);
+  assert.deepEqual(sent.map((s) => s.endpoint).sort(), ["https://push.example.com/yossi-old", "https://push.example.com/yossi-phone"]);
+  assert.equal(sent[0].payload.body, "דנה הוסיף/ה 3 פריטים: חלב, לחם, ביצים");
+  assert.equal(sent[0].payload.listId, dana.listId);
+  assert(sent[0].payload.url.includes(dana.listId));
+  assert.match(sent[0].options.topic, /^[A-Za-z0-9_-]{1,32}$/);
+
+  // The dead subscription was pruned.
+  const left = await store.pushSubscriptionsFor([yossi.user.userId]);
+  assert.deepEqual(left.map((s) => s.endpoint), ["https://push.example.com/yossi-phone"]);
+
+  // Yossi buys everything -> Dana hears "finished shopping"; a check then uncheck says nothing.
+  sent.length = 0;
+  for (const id of ids) {
+    await store.setCompleted(dana.listId, id, true);
+    notifier.itemToggled(dana.listId, yossi.user, id, true);
+  }
+  await wait(150);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].endpoint, "https://push.example.com/dana");
+  assert.equal(sent[0].payload.body, "יוסי סיים/ה את הקניות 🎉");
+
+  sent.length = 0;
+  await store.setCompleted(dana.listId, ids[0], false);
+  notifier.itemToggled(dana.listId, yossi.user, ids[0], true);
+  notifier.itemToggled(dana.listId, yossi.user, ids[0], false);
+  await wait(150);
+  assert.equal(sent.length, 0, "check + uncheck cancels out");
+
+  // Joining and sharing.
+  sent.length = 0;
+  await store.addMember(dana.listId, rina.user.userId);
+  await notifier.memberJoined(dana.listId, rina.user);
+  assert.deepEqual(sent.map((s) => s.endpoint).sort(), ["https://push.example.com/dana", "https://push.example.com/yossi-phone"]);
+  assert.equal(sent[0].payload.body, "רינה הצטרף/ה לרשימה 👋");
+
+  sent.length = 0;
+  await notifier.listShared({ listId: dana.listId, name: "סופר" }, dana.user, rina.user.userId);
+  assert.deepEqual(sent.map((s) => s.endpoint), ["https://push.example.com/rina"]);
+  assert.equal(sent[0].payload.body, 'דנה שיתף/ה איתך את "סופר"');
+
+  // A user can only remove their own subscription; merges move subscriptions.
+  await store.deletePushSubscription(sub("rina").endpoint, dana.user.userId);
+  assert.equal((await store.pushSubscriptionsFor([rina.user.userId])).length, 1);
+  await store.mergeAccounts(rina.user.userId, yossi.user.userId);
+  assert.equal((await store.pushSubscriptionsFor([yossi.user.userId])).length, 2);
+
+  // Without VAPID keys nothing is sent and nothing throws.
+  const off = createNotifier({ vapid: null, send: () => { throw new Error("must not send"); } });
+  assert.equal(off.enabled, false);
+  off.itemAdded(dana.listId, dana.user, ids[0]);
+  await off.flushAll();
+
+  store.close();
+  try { fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {} // Windows may still hold the file
+  console.log("NOTIFY TESTS PASSED");
+})().catch((e) => { console.error("FAIL", e); process.exit(1); });

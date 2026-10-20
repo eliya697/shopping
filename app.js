@@ -358,54 +358,180 @@
   });
 
   /* ---------- Notifications ----------
-   * In-app: a glass toast when someone else changes a shared list.
-   * In the background (tab hidden), if the user switched notifications on in
-   * Profile: a system notification through the service worker (sw.js also
-   * handles real Web Push events, so a server can send them later).
+   * In-app: a glass toast when someone else changes a shared list (socket events).
+   * App in the background or closed: Web Push. The server sends to this browser's
+   * push subscription when another member adds, buys, clears or joins
+   * (server/notify.js) and sw.js shows it — even with every tab closed.
+   * If the server has no push keys, a hidden-but-open tab still shows a system
+   * notification itself, as before.
    */
-  const notifySupported = "Notification" in window && "serviceWorker" in navigator && !Native.isApp;
+  const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && !Native.isApp;
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let notifyEnabled = readJSON(STORAGE_KEYS.notify, false) === true;
+  let pushKey; // the server's VAPID key: undefined = not asked yet, null = push is off on the server
+  let pushSyncedFor = null; // userId whose server-side subscription is known to be this browser's
 
   function notificationsOn() {
-    return notifySupported && notifyEnabled && Notification.permission === "granted";
+    return pushSupported && notifyEnabled && Notification.permission === "granted";
   }
 
   function renderNotifySetting() {
+    // iPhone Safari offers push only to an app added to the home screen (iOS 16.4+).
+    const needsHomeScreen = !pushSupported && isIOS && !Native.isApp
+      && !(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) && navigator.standalone !== true;
     $.notifySwitch.checked = notificationsOn();
-    $.notifySwitch.disabled = !notifySupported || Notification.permission === "denied";
-    $.notifySub.textContent = !notifySupported
-      ? "לא נתמך במכשיר הזה — ההתראות יופיעו בתוך האפליקציה"
-      : Notification.permission === "denied"
-        ? "ההתראות חסומות. אפשרו אותן בהגדרות הדפדפן"
-        : "כשמישהו מוסיף פריט לרשימה משותפת";
+    $.notifySwitch.disabled = !pushSupported || Notification.permission === "denied";
+    $.notifySub.textContent = needsHomeScreen ? "ב-iPhone: הוסיפו את האפליקציה למסך הבית (שיתוף ← הוספה למסך הבית) כדי לקבל התראות"
+      : !pushSupported ? "לא נתמך במכשיר הזה — ההתראות יופיעו בתוך האפליקציה"
+      : Notification.permission === "denied" ? "ההתראות חסומות. אפשרו אותן בהגדרות הדפדפן"
+      : !account ? "התחברו לחשבון כדי לקבל התראות מרשימות משותפות"
+      : pushKey === null && notificationsOn() ? "פעיל כשהאפליקציה פתוחה ברקע"
+      : "כשמישהו מוסיף, קונה או מצטרף לרשימה משותפת — גם כשהאפליקציה סגורה";
   }
 
-  async function setNotifications(on) {
-    if (on && notifySupported && Notification.permission !== "granted") {
-      try { await Notification.requestPermission(); } catch (e) {}
+  async function getPushKey() {
+    if (pushKey !== undefined) return pushKey;
+    const res = await backendFetch("/api/push/key", {}, () => {});
+    if (res.ok) pushKey = res.body.publicKey || null;
+    return res.ok ? pushKey : undefined;
+  }
+
+  function base64UrlToBytes(text) {
+    const b64 = (text + "=".repeat((4 - (text.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
+    return Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  }
+  function sameKey(buffer, key) {
+    if (!buffer) return true; // browser doesn't tell: assume it's ours
+    const a = new Uint8Array(buffer);
+    const b = base64UrlToBytes(key);
+    return a.length === b.length && a.every((x, i) => x === b[i]);
+  }
+
+  /* The service worker, or null when it isn't up within a few seconds (e.g. first visit offline). */
+  function swRegistration() {
+    return Promise.race([navigator.serviceWorker.ready, sleep(10000).then(() => null)]);
+  }
+
+  /*
+   * Makes sure this browser has a push subscription for the server's key and that the
+   * server has it under the signed-in account. Idempotent: run on every new session.
+   * Returns true when push is set up, false when it can't be (no key, no worker…).
+   */
+  async function subscribePush() {
+    if (!account) return false;
+    const key = await getPushKey();
+    if (!key) return false;
+    const reg = await swRegistration();
+    if (!reg) return false;
+    let sub = await reg.pushManager.getSubscription();
+    // A subscription made for another server key can't receive our pushes.
+    if (sub && !sameKey(sub.options && sub.options.applicationServerKey, key)) {
+      await sub.unsubscribe().catch(() => {});
+      sub = null;
     }
-    notifyEnabled = on && notifySupported && Notification.permission === "granted";
-    writeJSON(STORAGE_KEYS.notify, notifyEnabled);
-    renderNotifySetting();
-    if (on && !notifyEnabled) showToast("לא התקבלה הרשאה להתראות", 3000);
-    else if (notifyEnabled) toast({ text: "התראות הופעלו", icon: "🔔" });
+    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(key) });
+    const res = await backendFetch("/api/push/subscribe", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + account.token },
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    }, () => {});
+    if (res.ok) pushSyncedFor = account.userId;
+    return res.ok;
+  }
+
+  /* Stop push for this browser; with a token the server forgets the subscription too. */
+  async function unsubscribePush(token) {
+    pushSyncedFor = null;
+    if (!pushSupported) return;
+    const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+    const sub = reg && (await reg.pushManager.getSubscription().catch(() => null));
+    if (!sub) return;
+    if (token && BACKEND_URL) {
+      fetch(BACKEND_URL + "/api/push/unsubscribe", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
+        body: JSON.stringify({ endpoint: sub.endpoint }),
+        keepalive: true,
+      }).catch(() => {});
+    }
+    await sub.unsubscribe().catch(() => {});
+  }
+
+  /* After every (re)connect: keep the server's copy of this browser's subscription current. */
+  function syncPushSubscription() {
+    if (!account || !notificationsOn() || pushSyncedFor === account.userId) return;
+    subscribePush().catch((e) => console.warn("[push] resubscribe failed", e)).finally(renderNotifySetting);
+  }
+
+  let notifyBusy = false;
+  async function setNotifications(on) {
+    if (notifyBusy) return;
+    if (on && !account) {
+      $.notifySwitch.checked = false;
+      openWelcome("כדי לקבל התראות כשבני הבית מעדכנים את הרשימה — התחברו לחשבון.");
+      return;
+    }
+    notifyBusy = true;
+    $.notifySwitch.disabled = true;
+    try {
+      if (!on) {
+        notifyEnabled = false;
+        await unsubscribePush(account && account.token);
+        return;
+      }
+      if (Notification.permission !== "granted") {
+        try { await Notification.requestPermission(); } catch (e) {}
+      }
+      if (Notification.permission !== "granted") {
+        notifyEnabled = false;
+        showToast("לא התקבלה הרשאה להתראות", 3000);
+        return;
+      }
+      let pushed = false;
+      try {
+        pushed = await subscribePush();
+      } catch (e) {
+        console.warn("[push] subscribe failed", e);
+      }
+      // No push on the server (no VAPID keys): still useful while the app is open in the background.
+      notifyEnabled = pushed || pushKey === null;
+      if (notifyEnabled) toast({ text: pushed ? "התראות הופעלו — גם כשהאפליקציה סגורה" : "התראות הופעלו", icon: "🔔" });
+      else showToast("לא הצלחנו להפעיל התראות. בדקו את החיבור ונסו שוב.", 3500);
+    } finally {
+      writeJSON(STORAGE_KEYS.notify, notifyEnabled);
+      notifyBusy = false;
+      renderNotifySetting();
+    }
   }
   $.notifySwitch.addEventListener("change", () => setNotifications($.notifySwitch.checked));
 
-  /* Someone else changed the list: toast now, system notification when the app is in the background. */
+  if (pushSupported) {
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      const msg = event.data || {};
+      if (msg.action === "OPEN_LIST" && account && lists.some((l) => l.listId === msg.listId)) {
+        switchList(msg.listId);
+        openShop();
+      } else if (msg.action === "PUSH_RESUBSCRIBE") {
+        pushSyncedFor = null;
+        syncPushSubscription();
+      }
+    });
+  }
+
+  /* Someone else changed the list: toast now; a system notification only when push can't do it. */
   function notifyActivity(text, icon = "🛒") {
     toast({ key: "remote:" + text, text, icon, ms: 4000, remote: true });
-    if (!document.hidden || !notificationsOn()) return;
+    if (!document.hidden || !notificationsOn() || pushSyncedFor) return;
     navigator.serviceWorker.ready
       .then((reg) => reg.showNotification(activeListName(), {
         body: text,
-        icon: "icon.svg",
-        badge: "icon.svg",
+        icon: "icons/icon-192.png",
+        badge: "icons/badge-96.png",
         tag: "list-" + (activeListId || "local"),
         renotify: true,
         dir: "rtl",
         lang: "he",
-        data: { url: location.pathname },
+        data: { url: location.pathname, listId: activeListId },
       }))
       .catch(() => {});
   }
@@ -1708,6 +1834,7 @@
     // Regular users get no admin UI at all, not a disabled one.
     $.ownerToolsSection.classList.toggle("hidden", !owner);
     $.premiumSection.classList.toggle("hidden", !owner);
+    renderNotifySetting(); // its text depends on being signed in
   }
 
   function saveAdminSession(session) {
@@ -2412,6 +2539,7 @@
       : "להתנתק מהחשבון במכשיר הזה? כדי לחזור תצטרכו קוד חיבור ממכשיר אחר שמחובר לחשבון. אם זה המכשיר היחיד — לא תוכלו לחזור לחשבון. הרשימה הנוכחית תישאר במכשיר.";
     showConfirm(message, () => {
       closeSheet($.accountOverlay);
+      unsubscribePush(account && account.token);
       dropAccount();
       GoogleAuth.signedOut();
       showToast("התנתקת מהחשבון");
@@ -2420,17 +2548,20 @@
 
   /* ---------- Links: invites (?join=CODE) and device pairing (?pair=123456) ---------- */
   let pendingPair = null;
+  let pendingOpenList = null; // ?list=ID: a tapped notification opened the app on that list
 
   function takeLinkParamsFromUrl() {
     const params = new URLSearchParams(location.search);
     const join = params.get("join") || params.get("code");
     const pair = params.get("pair");
-    if (!join && !pair) return;
-    ["join", "code", "pair"].forEach((k) => params.delete(k));
+    const list = params.get("list");
+    if (!join && !pair && !list) return;
+    ["join", "code", "pair", "list"].forEach((k) => params.delete(k));
     const rest = params.toString();
     history.replaceState(null, "", location.pathname + (rest ? "?" + rest : "") + location.hash);
     if (join && BACKEND_URL) writeJSON(STORAGE_KEYS.pendingJoin, join);
     if (pair && BACKEND_URL) pendingPair = pair.replace(/\D/g, "");
+    if (list) pendingOpenList = list;
   }
 
   async function processPendingJoin() {
@@ -2502,6 +2633,7 @@
     client.on("session", ({ user, lists: serverLists }) => {
       applyUser(user);
       applyLists(serverLists);
+      syncPushSubscription();
     });
 
     client.on("lists:updated", ({ lists: serverLists }) => applyLists(serverLists));
@@ -3368,7 +3500,10 @@
 
     // Back in the supermarket after the phone killed the app: reopen the list, not the dashboard.
     const lastView = readJSON(STORAGE_KEYS.lastView, null);
-    if (lastView && lastView.view === "lists" && Date.now() - lastView.at < LAST_VIEW_TTL_MS && !hasInvite && !pendingPair) openShop();
+    if (account && pendingOpenList && lists.some((l) => l.listId === pendingOpenList)) {
+      switchList(pendingOpenList);
+      openShop();
+    } else if (lastView && lastView.view === "lists" && Date.now() - lastView.at < LAST_VIEW_TTL_MS && !hasInvite && !pendingPair) openShop();
     else renderHome();
 
     // The Android app ships its files inside the APK; updates come from the store, not a service worker.

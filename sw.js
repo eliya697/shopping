@@ -29,6 +29,8 @@ const APP_SHELL = [
   "./vendor/socket.io.min.js",
   "./manifest.json",
   "./icon.svg",
+  "./icons/icon-192.png",
+  "./icons/badge-96.png",
 ];
 
 self.addEventListener("install", (event) => {
@@ -75,26 +77,39 @@ self.addEventListener("push", (event) => {
     if (windows.some((c) => c.visibilityState === "visible")) return;
     await self.registration.showNotification(data.title || "רשימת קניות 🛒", {
       body: data.body || "יש עדכון ברשימה",
-      icon: "./icon.svg",
-      badge: "./icon.svg",
+      icon: "./icons/icon-192.png",
+      badge: "./icons/badge-96.png", // Android status bar: white silhouette
       tag: data.tag || (data.listId ? "list-" + data.listId : "shopping-list"),
       renotify: true,
       dir: "rtl",
       lang: "he",
-      data: { url: data.url || "./" },
+      timestamp: Date.now(),
+      data: { url: data.url || "./", listId: data.listId || null },
     });
   })());
 });
 
-/* Tapping a notification focuses an open tab of the app, or opens one. */
+/* Tapping a notification opens its list: in an open tab of the app if there is one, else in a new one. */
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const target = new URL((event.notification.data && event.notification.data.url) || "./", self.registration.scope).href;
+  const data = event.notification.data || {};
+  const target = new URL(data.url || "./", self.registration.scope).href;
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    const existing = windows.find((c) => c.url.startsWith(self.registration.scope));
-    if (existing) return existing.focus();
+    const existing = windows.find((c) => c.url.startsWith(self.registration.scope) && !/\/admin(\.html)?$/.test(new URL(c.url).pathname));
+    if (existing) {
+      if (data.listId) existing.postMessage({ action: "OPEN_LIST", listId: data.listId });
+      return existing.focus();
+    }
     return self.clients.openWindow(target);
+  })());
+});
+
+/* The browser rotated this device's push subscription: tell an open page to re-register it. */
+self.addEventListener("pushsubscriptionchange", (event) => {
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    windows.forEach((c) => c.postMessage({ action: "PUSH_RESUBSCRIBE" }));
   })());
 });
 

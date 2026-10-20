@@ -66,7 +66,10 @@ function unavailableError() {
   return err;
 }
 
-module.exports = function attachSockets(io) {
+/* notifier: Web Push to other list members (notify.js); optional so tests can attach sockets alone. */
+const NO_NOTIFIER = { itemAdded() {}, itemToggled() {}, listCleared() {}, memberJoined() {}, listShared() {} };
+
+module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
   /* Every socket must present the secret token it got from /api/register. */
   io.use(async (socket, next) => {
     if (!store.isReady()) return next(unavailableError());
@@ -210,6 +213,7 @@ module.exports = function attachSockets(io) {
 
       const list = await store.getList(listId);
       io.to(listRoom(listId)).emit("list:member_joined", { listId, user: me });
+      notifier.memberJoined(listId, me);
       await pushMembers(listId);
       await pushLists(...list.members.map((m) => m.userId));
       return { listId };
@@ -229,6 +233,7 @@ module.exports = function attachSockets(io) {
         name: list.name,
         from: { userId: me.userId, username: me.username },
       });
+      notifier.listShared(list, me, target.userId);
       await pushLists(target.userId, ...list.members.map((m) => m.userId));
       await pushMembers(list.listId);
       return { member: target };
@@ -288,6 +293,7 @@ module.exports = function attachSockets(io) {
       }, me.userId);
       if (!item) fail("item id already in use");
       io.to(listRoom(listId)).emit("item:added", { listId, item });
+      notifier.itemAdded(listId, me, item.itemId);
       return { item };
     });
 
@@ -319,7 +325,10 @@ module.exports = function attachSockets(io) {
       const itemId = requireId(payload.itemId, "itemId");
       const isCompleted = !!payload.isCompleted;
       const updatedAt = await store.setCompleted(listId, itemId, isCompleted);
-      if (updatedAt) io.to(listRoom(listId)).emit("item:toggled", { listId, itemId, isCompleted, updatedAt });
+      if (updatedAt) {
+        io.to(listRoom(listId)).emit("item:toggled", { listId, itemId, isCompleted, updatedAt });
+        notifier.itemToggled(listId, me, itemId, isCompleted);
+      }
       return { missing: !updatedAt };
     });
 
@@ -338,7 +347,10 @@ module.exports = function attachSockets(io) {
     on("list:reset", async (payload) => {
       const listId = await memberListId(payload);
       const itemIds = await store.clearAll(listId);
-      if (itemIds.length) io.to(listRoom(listId)).emit("item:cleared", { listId, itemIds });
+      if (itemIds.length) {
+        io.to(listRoom(listId)).emit("item:cleared", { listId, itemIds });
+        notifier.listCleared(listId, me);
+      }
     });
 
     /*

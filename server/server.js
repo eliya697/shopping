@@ -11,6 +11,7 @@ const adminRouter = require("./admin");
 const aiRouter = require("./ai");
 const pairingRouter = require("./pairing");
 const authRouter = require("./auth");
+const { createNotifier, pushRouter } = require("./notify");
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -31,12 +32,13 @@ function logEnvDiagnostics() {
       : "MISSING — using a local SQLite file" + (env.RENDER ? " (DATA WILL BE LOST on Render)" : "")}`,
     `TURSO_AUTH_TOKEN: ${secret("TURSO_AUTH_TOKEN")}`,
     `GOOGLE_CLIENT_ID: ${env.GOOGLE_CLIENT_ID ? "set" : "MISSING — Sign in with Google disabled"}`,
+    `VAPID keys: ${env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? "set" : "MISSING — push notifications disabled"}`,
     `GEMINI_API_KEY: ${env.GEMINI_API_KEY ? `set (${env.GEMINI_API_KEY.length} chars${/^\s|\s$|^["']/.test(env.GEMINI_API_KEY) ? ", has spaces/quotes around it — they are stripped" : ""})` : "MISSING — AI assistant disabled"}${env.GEMINI_MODEL ? `, model ${env.GEMINI_MODEL}` : ""}`,
     ...adminRouter.describeAdminConfig().lines,
   ];
   // Near-misses like "ADMIN_SECRET_KEY " or "admin_secret_key" are the usual reason a key "isn't set".
-  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID"]);
-  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google/i.test(k) && !expected.has(k));
+  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]);
+  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google|vapid/i.test(k) && !expected.has(k));
   if (lookalikes.length) lines.push(`similar variable names present: ${lookalikes.map((k) => JSON.stringify(k)).join(", ")}`);
   lines.forEach((l) => console.log(`[env] ${l}`));
 }
@@ -69,7 +71,8 @@ const io = new Server(server, {
   pingInterval: 25000,
   pingTimeout: 20000,
 });
-const sockets = attachSockets(io);
+const notifier = createNotifier();
+const sockets = attachSockets(io, notifier);
 
 app.set("trust proxy", 1); // Render/Railway/Fly sit behind a proxy; needed for req.ip
 app.use(cors(corsOptions));
@@ -153,6 +156,7 @@ async function requireAdmin(req, res, next) {
 
 app.use("/api/pair", pairingRouter());
 app.use("/api/auth", authRouter(sockets));
+app.use("/api/push", pushRouter(notifier));
 app.use("/api/admin", adminRouter(sockets, requireAdmin));
 
 app.use((err, _req, res, _next) => {
@@ -174,6 +178,7 @@ store.init(); // connects + migrates in the background, retrying until the datab
 aiRouter.checkGemini(); // logs whether the Gemini key works and which model will be used
 
 function shutdown() {
+  notifier.flushAll().catch(() => {}); // best effort: batched notifications still waiting
   io.close();
   server.close(() => {
     store.close();

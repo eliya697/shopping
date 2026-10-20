@@ -88,6 +88,15 @@ const SCHEMA = [
     created_at  INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS idx_user_tokens_user ON user_tokens(user_id)",
+  /* Web Push subscriptions: one row per browser/device that turned notifications on. */
+  `CREATE TABLE IF NOT EXISTS push_subscriptions (
+    endpoint    TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+    p256dh      TEXT NOT NULL,
+    auth        TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)",
 ];
 
 async function columnsOf(table) {
@@ -340,6 +349,7 @@ async function mergeAccounts(fromId, intoId) {
       [intoId, fromId]),
     q("DELETE FROM list_members WHERE user_id = ?", [fromId]),
     q("UPDATE items SET added_by = ? WHERE added_by = ?", [intoId, fromId]),
+    q("UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?", [intoId, fromId]),
     q("UPDATE users SET last_seen_at = ? WHERE user_id = ?", [now, intoId]),
     q("DELETE FROM users WHERE user_id = ?", [fromId]),
     // A Google account linked only to `from` now signs in as `into` (deleted row first: google_sub is unique).
@@ -491,6 +501,35 @@ async function clearAll(listId) {
   return ids.rows.map((r) => r.item_id);
 }
 
+/* ---------- Web Push subscriptions ---------- */
+const MAX_PUSH_PER_USER = 10;
+
+/* Saves (or moves to this user) a browser's subscription; keeps each user's newest few. */
+async function savePushSubscription(userId, { endpoint, p256dh, auth }) {
+  await writeBatch([
+    q(`INSERT INTO push_subscriptions (endpoint, user_id, p256dh, auth, created_at) VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, p256dh = excluded.p256dh,
+         auth = excluded.auth, created_at = excluded.created_at`,
+      [endpoint, userId, p256dh, auth, Date.now()]),
+    q(`DELETE FROM push_subscriptions WHERE user_id = ? AND endpoint NOT IN
+         (SELECT endpoint FROM push_subscriptions WHERE user_id = ? ORDER BY created_at DESC LIMIT ?)`,
+      [userId, userId, MAX_PUSH_PER_USER]),
+  ]);
+}
+
+/* userId given: only that user's subscription is removed (one account can't unsubscribe another's browser). */
+const deletePushSubscription = async (endpoint, userId) => (userId
+  ? run("DELETE FROM push_subscriptions WHERE endpoint = ? AND user_id = ?", [endpoint, userId])
+  : run("DELETE FROM push_subscriptions WHERE endpoint = ?", [endpoint]));
+
+async function pushSubscriptionsFor(userIds) {
+  const ids = [...new Set(userIds)];
+  if (!ids.length) return [];
+  const rows = await all(
+    `SELECT endpoint, user_id, p256dh, auth FROM push_subscriptions WHERE user_id IN (${ids.map(() => "?").join(",")})`, ids);
+  return rows.map((r) => ({ userId: r.user_id, endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }));
+}
+
 /* ---------- Admin ---------- */
 async function adminStats() {
   const c = await get(`
@@ -578,6 +617,7 @@ async function adminDeleteUser(userId) {
     ...owned.flatMap(deleteListStmts),
     q("DELETE FROM list_members WHERE user_id = ?", [userId]),
     q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
+    q("DELETE FROM push_subscriptions WHERE user_id = ?", [userId]),
     q("DELETE FROM users WHERE user_id = ?", [userId]),
   ]);
   return { user, deletedLists: affected, leftLists: memberOf };
@@ -646,6 +686,9 @@ module.exports = {
   setVerifiedEmail,
   linkGoogle,
   issueDeviceToken,
+  savePushSubscription,
+  deletePushSubscription,
+  pushSubscriptionsFor,
   mergeAccounts,
   renameUser,
   touchUser,

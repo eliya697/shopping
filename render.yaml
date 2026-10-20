@@ -24,6 +24,11 @@ services:
       # Sign in with Google: the OAuth "Web application" client id from Google Cloud Console.
       - key: GOOGLE_CLIENT_ID
         sync: false
+      # Push notifications (Web Push). Generate once: npx web-push generate-vapid-keys
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
       # AI assistant tab (Google Gemini). Optional: without it the tab says it's not configured.
       - key: GEMINI_API_KEY
         sync: false
