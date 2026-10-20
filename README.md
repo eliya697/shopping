@@ -197,6 +197,14 @@ Every `/api/admin/*` route except `check`, `login` and `claim-owner` is behind `
 | `POST /api/admin/cleanup` | permanently deletes items checked more than 14 days ago |
 | `GET /api/admin/export` | full JSON backup of every table (includes token hashes, so keep it private) |
 
+### Sign in with Google
+
+`POST /api/auth/google { credential }` (optionally with the device's `Authorization: Bearer <token>`) verifies the Google ID token with Google's keys (`aud` must be `GOOGLE_CLIENT_ID`) and answers `{ token, user, email, lists, created, merged }`. The Google account (`users.google_sub`) is what makes an account survive a wiped browser: signing in with it on any device returns the same account and lists. Resolution order: the account already linked to that Google id → an account holding the same verified email (an owner claimed with the secret key) → the device's current account (gets linked) → a new account. A fresh device account is merged into the linked one, so nothing on the device is lost. A Google email marked verified is stored as the account's verified email, so `ADMIN_EMAIL`'s Google account is the owner. `GET /api/auth/config` serves the public client id, so it's set only on Render. The button isn't shown inside the Android app (Google blocks web sign-in in WebViews).
+
+### Notifications (Web Push)
+
+The Profile switch subscribes the browser (`POST /api/push/subscribe`, `/unsubscribe`, `GET /api/push/key`). When someone adds or buys items, clears a list, joins, or shares a list, `server/notify.js` pushes to the *other* members. A burst by one person on one list is batched into one notification after 8 s of quiet (30 s at most): "דנה הוסיף/ה 5 פריטים: …", or "סיים/ה את הקניות 🎉" when the last item is bought. `sw.js` shows it, even with the app closed (nothing while an app page is visible), and tapping it opens that list. Subscriptions the push service reports gone (404/410) are deleted. On iPhone, push needs the app added to the home screen (iOS 16.4+).
+
 ### Voice input
 
 This uses the browser's `SpeechRecognition` in `he-IL`. The mic button only appears where it's supported: Chrome, Edge, Android and Safari 14.5+, but not Firefox. The parser:
@@ -242,6 +250,8 @@ Users on the old version (cache `shopping-list-v2`) have no banner code yet, so 
    | `ADMIN_SECRET_KEY` | 16+ random characters; enables `admin.html` |
    | `GEMINI_API_KEY` | from [Google AI Studio](https://aistudio.google.com/apikey); enables the AI tab |
    | `GEMINI_MODEL` | optional, defaults to `gemini-2.5-flash` |
+   | `GOOGLE_CLIENT_ID` | OAuth client id (type *Web application*) from [Google Cloud Console](https://console.cloud.google.com/apis/credentials); enables *Sign in with Google*. Add `https://eliya697.github.io` and `http://localhost:5173` as Authorized JavaScript origins |
+   | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | from `npx web-push generate-vapid-keys`; enable push notifications. Generate once and keep them: new keys drop every existing subscription |
 
    `PORT` is set by Render automatically.
 
