@@ -255,6 +255,7 @@
         <div class="hero-icon">🔐</div>
         <div class="hero-title">התחבר לחשבון</div>
         <div class="hero-text">סנכרון בין מכשירים, רשימות משותפות עם בני הבית וגישה ל-AI Chef. רק שם, בלי סיסמה.</div>
+        <div class="google-slot hidden" data-google-slot aria-label="התחברות עם Google"></div>
         <button class="btn btn-primary btn-block" id="profileSyncBtn">יצירת חשבון</button>
         <button class="btn btn-ghost btn-block" id="profilePairBtn">יש לי חשבון במכשיר אחר</button>
       </section>
@@ -271,6 +272,13 @@
           <div class="profile-sub" id="syncStatusText"></div>
         </div>
         <button class="btn btn-primary btn-sm hidden" id="saveUsernameBtn">שמירה</button>
+      </section>
+
+      <!-- Signed in without Google: offer to link it, so the account survives a wiped device -->
+      <section class="card google-link-card hidden" id="googleLinkSection">
+        <div class="google-link-title">🛡️ שמרו את החשבון עם Google</div>
+        <p class="google-link-text">אם הדפדפן יימחק או תחליפו טלפון — התחברות עם Google תחזיר מיד את כל הרשימות.</p>
+        <div class="google-slot" data-google-slot aria-label="חיבור חשבון Google"></div>
       </section>
 
       <!-- Owner-only tools: rendered only for role "owner"; the server enforces it too -->
@@ -664,6 +672,9 @@
       </div>
       <div class="modal-body">
         <p class="welcome-text" id="welcomeText">צרו חשבון כדי לסנכרן את הרשימה בין מכשירים ולשתף אותה בזמן אמת עם בני הבית. הפריטים שכבר ברשימה יישמרו.</p>
+
+        <div class="google-slot hidden" data-google-slot aria-label="התחברות עם Google"></div>
+        <div class="or-divider hidden" id="welcomeOrDivider"><span>או בלי Google</span></div>
 
         <div id="registerPanel">
           <div class="acc-field-row">

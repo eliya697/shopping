@@ -112,6 +112,10 @@ async function migrate() {
   if (!userCols.has("last_seen_at")) steps.push("ALTER TABLE users ADD COLUMN last_seen_at INTEGER");
   // Verified email: set only through the owner claim (see roles.js). NULL for everyone else.
   if (!userCols.has("email")) steps.push("ALTER TABLE users ADD COLUMN email TEXT");
+  // Google account linked by POST /api/auth/google: its stable id ("sub") and profile picture.
+  if (!userCols.has("google_sub")) steps.push("ALTER TABLE users ADD COLUMN google_sub TEXT");
+  if (!userCols.has("avatar_url")) steps.push("ALTER TABLE users ADD COLUMN avatar_url TEXT");
+  steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_lists_share_code ON lists(share_code)");
   steps.push("CREATE INDEX IF NOT EXISTS idx_items_completed ON items(is_completed, updated_at)");
   await writeBatch(steps);
@@ -171,7 +175,17 @@ const normalizeText = (t) => String(t).trim().toLowerCase().replace(/\s+/g, " ")
 
 /* ---------- Row -> API shape ---------- */
 /* The email itself never leaves the server: clients only see the role derived from it. */
-const toUser = (r) => r && { userId: r.user_id, username: r.username, createdAt: r.created_at, ...roleForEmail(r.email) };
+const toUser = (r) => r && {
+  userId: r.user_id,
+  username: r.username,
+  createdAt: r.created_at,
+  avatarUrl: r.avatar_url || null,
+  googleLinked: !!r.google_sub,
+  ...roleForEmail(r.email),
+};
+/* Columns toUser needs, for SELECTs on users (aliased "u" where joined). */
+const USER_COLS = "user_id, username, created_at, email, google_sub, avatar_url";
+const U_USER_COLS = "u.user_id, u.username, u.created_at, u.email, u.google_sub, u.avatar_url";
 const toItem = (r) => r && {
   itemId: r.item_id,
   listId: r.list_id,
@@ -227,15 +241,15 @@ async function findUserByToken(token) {
   if (!token) return null;
   const hash = hashToken(token);
   return toUser(await get(`
-    SELECT user_id, username, created_at, email FROM users WHERE token_hash = ?
+    SELECT ${USER_COLS} FROM users WHERE token_hash = ?
     UNION ALL
-    SELECT u.user_id, u.username, u.created_at, u.email
+    SELECT ${U_USER_COLS}
       FROM user_tokens t JOIN users u ON u.user_id = t.user_id
      WHERE t.token_hash = ?
     LIMIT 1`, [hash, hash]));
 }
 const findUserById = async (userId) =>
-  toUser(await get("SELECT user_id, username, created_at, email FROM users WHERE user_id = ?", [userId]));
+  toUser(await get(`SELECT ${USER_COLS} FROM users WHERE user_id = ?`, [userId]));
 
 /* Emails are compared trimmed and case-insensitively everywhere (rows from older versions may not be normalized). */
 const EMAIL_MATCH = "email IS NOT NULL AND lower(trim(email)) = ?";
@@ -243,7 +257,7 @@ const EMAIL_MATCH = "email IS NOT NULL AND lower(trim(email)) = ?";
 /* The account currently holding this verified email (most recently active one if, from older data, several do). */
 const findUserByEmail = async (email) =>
   toUser(await get(
-    `SELECT user_id, username, created_at, email FROM users WHERE ${EMAIL_MATCH}
+    `SELECT ${USER_COLS} FROM users WHERE ${EMAIL_MATCH}
      ORDER BY COALESCE(last_seen_at, created_at) DESC LIMIT 1`,
     [normalizeEmail(email)]
   ));
@@ -261,6 +275,32 @@ async function setVerifiedEmail(userId, email) {
   return updated.rowsAffected > 0 ? findUserById(userId) : null;
 }
 
+const findUserByGoogleSub = async (sub) =>
+  sub ? toUser(await get(`SELECT ${USER_COLS} FROM users WHERE google_sub = ?`, [String(sub)])) : null;
+
+/*
+ * Links a Google account to an account. The caller verified the Google ID token, so
+ * its email (when Google marked it verified) becomes the account's verified email —
+ * which is what makes ADMIN_EMAIL's Google account the owner (roles.js). The email and
+ * the Google id are taken off any other account first: each belongs to one account.
+ */
+async function linkGoogle(userId, { sub, email, avatarUrl }) {
+  const clean = email ? normalizeEmail(email) : null;
+  const stmts = [q("UPDATE users SET google_sub = NULL WHERE google_sub = ? AND user_id <> ?", [String(sub), userId])];
+  if (clean) stmts.push(q(`UPDATE users SET email = NULL WHERE ${EMAIL_MATCH} AND user_id <> ?`, [clean, userId]));
+  stmts.push(q("UPDATE users SET google_sub = ?, email = COALESCE(?, email), avatar_url = ?, last_seen_at = ? WHERE user_id = ?",
+    [String(sub), clean, avatarUrl || null, Date.now(), userId]));
+  await writeBatch(stmts);
+  return findUserById(userId);
+}
+
+/* A new sign-in token for one more device of an existing account (e.g. after Google sign-in). */
+async function issueDeviceToken(userId) {
+  const token = crypto.randomBytes(32).toString("base64url");
+  await run("INSERT INTO user_tokens (token_hash, user_id, created_at) VALUES (?, ?, ?)", [hashToken(token), userId, Date.now()]);
+  return token;
+}
+
 /*
  * Folds account `fromId` into `intoId`, atomically:
  *   - every device token of `from` becomes a token of `into` (no device is signed out;
@@ -272,8 +312,9 @@ async function setVerifiedEmail(userId, email) {
  */
 async function mergeAccounts(fromId, intoId) {
   if (!fromId || !intoId || fromId === intoId) return null;
+  const fromRow = await get("SELECT google_sub, avatar_url FROM users WHERE user_id = ?", [fromId]);
   const [from, into] = await Promise.all([findUserById(fromId), findUserById(intoId)]);
-  if (!from || !into) return null;
+  if (!from || !into || !fromRow) return null;
 
   const [ownedRes, memberRes] = await readBatch([
     q(`SELECT l.list_id,
@@ -301,6 +342,9 @@ async function mergeAccounts(fromId, intoId) {
     q("UPDATE items SET added_by = ? WHERE added_by = ?", [intoId, fromId]),
     q("UPDATE users SET last_seen_at = ? WHERE user_id = ?", [now, intoId]),
     q("DELETE FROM users WHERE user_id = ?", [fromId]),
+    // A Google account linked only to `from` now signs in as `into` (deleted row first: google_sub is unique).
+    q("UPDATE users SET google_sub = ?, avatar_url = COALESCE(avatar_url, ?) WHERE user_id = ? AND google_sub IS NULL",
+      [fromRow.google_sub, fromRow.avatar_url, intoId]),
   ]);
   return { from, into: await findUserById(intoId), touchedLists: touched, droppedLists: emptySolo };
 }
@@ -598,7 +642,10 @@ module.exports = {
   findUserByToken,
   findUserById,
   findUserByEmail,
+  findUserByGoogleSub,
   setVerifiedEmail,
+  linkGoogle,
+  issueDeviceToken,
   mergeAccounts,
   renameUser,
   touchUser,

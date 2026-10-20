@@ -21,6 +21,9 @@ services:
       # Admin dashboard (admin.html). At least 16 random characters.
       - key: ADMIN_SECRET_KEY
         sync: false
+      # Sign in with Google: the OAuth "Web application" client id from Google Cloud Console.
+      - key: GOOGLE_CLIENT_ID
+        sync: false
       # AI assistant tab (Google Gemini). Optional: without it the tab says it's not configured.
       - key: GEMINI_API_KEY
         sync: false

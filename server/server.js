@@ -10,6 +10,7 @@ const attachSockets = require("./sockets");
 const adminRouter = require("./admin");
 const aiRouter = require("./ai");
 const pairingRouter = require("./pairing");
+const authRouter = require("./auth");
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -29,12 +30,13 @@ function logEnvDiagnostics() {
       ? `set (${env.TURSO_DATABASE_URL.replace(/^(\w+:\/\/[^/?]+).*$/, "$1")})`
       : "MISSING — using a local SQLite file" + (env.RENDER ? " (DATA WILL BE LOST on Render)" : "")}`,
     `TURSO_AUTH_TOKEN: ${secret("TURSO_AUTH_TOKEN")}`,
+    `GOOGLE_CLIENT_ID: ${env.GOOGLE_CLIENT_ID ? "set" : "MISSING — Sign in with Google disabled"}`,
     `GEMINI_API_KEY: ${env.GEMINI_API_KEY ? `set (${env.GEMINI_API_KEY.length} chars${/^\s|\s$|^["']/.test(env.GEMINI_API_KEY) ? ", has spaces/quotes around it — they are stripped" : ""})` : "MISSING — AI assistant disabled"}${env.GEMINI_MODEL ? `, model ${env.GEMINI_MODEL}` : ""}`,
     ...adminRouter.describeAdminConfig().lines,
   ];
   // Near-misses like "ADMIN_SECRET_KEY " or "admin_secret_key" are the usual reason a key "isn't set".
-  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL"]);
-  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini/i.test(k) && !expected.has(k));
+  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID"]);
+  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google/i.test(k) && !expected.has(k));
   if (lookalikes.length) lines.push(`similar variable names present: ${lookalikes.map((k) => JSON.stringify(k)).join(", ")}`);
   lines.forEach((l) => console.log(`[env] ${l}`));
 }
@@ -150,6 +152,7 @@ async function requireAdmin(req, res, next) {
 }
 
 app.use("/api/pair", pairingRouter());
+app.use("/api/auth", authRouter(sockets));
 app.use("/api/admin", adminRouter(sockets, requireAdmin));
 
 app.use((err, _req, res, _next) => {

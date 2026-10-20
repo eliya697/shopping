@@ -6,6 +6,9 @@
  * Leave it empty to run the app in local-only mode (no accounts, no sharing).
  *
  * When the app is opened from localhost it talks to a local server on port 3000.
+ *
+ * GOOGLE_CLIENT_ID: optional. Leave empty to take it from the server (GOOGLE_CLIENT_ID
+ * in Render's environment), so it only has to be set in one place.
  */
 (function () {
   // The Android app (Capacitor) serves these files from https://localhost too, so it
@@ -17,6 +20,7 @@
     BACKEND_URL: isLocal ? "http://localhost:3000" : "https://shopping-list-server-rgxc.onrender.com",
     // The public web app; invite links created inside the Android app point here.
     PUBLIC_URL: "https://eliya697.github.io/shopping/",
+    GOOGLE_CLIENT_ID: "",
     APP_VERSION: "3.0",
   };
 })();

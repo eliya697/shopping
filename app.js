@@ -207,7 +207,7 @@
     // profile & device pairing
     "profileAvatar", "profilePairBtn", "pairDeviceBtn", "pairOverlay", "closePairBtn", "pairCode",
     "pairTimer", "pairRefreshBtn",
-    "logoutBtn",
+    "logoutBtn", "googleLinkSection", "welcomeOrDivider",
     // welcome
     "welcomeOverlay", "closeWelcomeBtn", "welcomeText", "registerPanel", "linkPanel", "welcomeNameInput",
     "registerBtn", "showLinkPanelBtn", "showRegisterPanelBtn", "linkCodeInput", "linkDeviceBtn",
@@ -1686,6 +1686,8 @@
       account.userId = user.userId;
     }
     account.username = user.username || account.username;
+    if (typeof user.googleLinked === "boolean") account.googleLinked = user.googleLinked;
+    if (user.avatarUrl !== undefined) account.avatarUrl = user.avatarUrl || null;
     if (user.role) {
       account.role = user.role === "owner" ? "owner" : "user";
       account.isAdmin = account.role === "owner" && user.isAdmin === true;
@@ -1807,14 +1809,19 @@
   function renderProfile() {
     const signedIn = !!account;
     $.profileGuestSection.classList.toggle("hidden", signedIn || !BACKEND_URL);
+    if (!signedIn && BACKEND_URL) GoogleAuth.mount($.profileGuestSection);
     [$.profileAccountSection, $.profileSyncSection, $.deviceSection, $.profileListsBtn].forEach((x) => {
       x.classList.toggle("hidden", !signedIn);
     });
     if (!signedIn) return;
 
     const name = account.username || "";
-    $.profileAvatar.textContent = (name.trim()[0] || "?").toUpperCase();
+    paintAvatar($.profileAvatar, initials(name));
     renderRole();
+    // Not linked to Google yet: the account lives only in this device's storage — offer the fix.
+    const offerGoogle = !account.googleLinked && GoogleAuth.available();
+    $.googleLinkSection.classList.toggle("hidden", !offerGoogle);
+    if (offerGoogle) GoogleAuth.mount($.googleLinkSection);
     if (document.activeElement !== $.usernameInput) $.usernameInput.value = name;
     updateSaveNameBtn();
     $.syncStatusText.innerHTML = "";
@@ -1823,7 +1830,8 @@
     $.syncStatusText.appendChild(dot);
     const short = { online: "מחובר", connecting: "מתחבר…", waking: "השרת מתעורר…", offline: "לא מקוון" }[syncStatus];
     const listCount = lists.length > 1 ? ` · ${lists.length} רשימות` : "";
-    $.syncStatusText.appendChild(document.createTextNode(short + listCount));
+    const google = account.googleLinked ? ` · ${account.email || "Google"} ✓` : "";
+    $.syncStatusText.appendChild(document.createTextNode(short + listCount + google));
     $.syncDetailText.textContent = pendingCount
       ? `${pendingCount} שינויים שמורים במכשיר וממתינים לשליחה`
       : syncStatus === "online" ? "כל השינויים נשמרו בשרת" : "הרשימות שמורות במכשיר וזמינות גם בלי חיבור";
@@ -1931,9 +1939,32 @@
     return (String(name || "").trim()[0] || "?").toUpperCase();
   }
 
+  /* The Google profile picture when there is one, else the initial. Touches the DOM only on change. */
+  function paintAvatar(node, fallback) {
+    const url = (account && account.avatarUrl) || "";
+    if (url && node.dataset.src === url) return;
+    if (!url) {
+      if (node.dataset.src || node.textContent !== fallback) node.textContent = fallback;
+      delete node.dataset.src;
+      return;
+    }
+    const img = document.createElement("img");
+    img.alt = "";
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer"; // Google's image host refuses some referrers
+    img.onerror = () => {
+      node.textContent = fallback;
+      node.dataset.src = url; // don't retry a broken picture on every render
+    };
+    img.src = url;
+    node.textContent = "";
+    node.appendChild(img);
+    node.dataset.src = url;
+  }
+
   function renderHome() {
     $.homeHello.textContent = greeting();
-    $.homeAvatarBtn.textContent = account ? initials(account.username) : "🧑";
+    paintAvatar($.homeAvatarBtn, account ? initials(account.username) : "🧑");
 
     // Active list hero
     $.homeListName.textContent = "🛒 " + (account ? activeListName() : "רשימת קניות");
@@ -2376,9 +2407,13 @@
   }
 
   function logout() {
-    showConfirm("להתנתק מהחשבון במכשיר הזה? כדי לחזור תצטרכו קוד חיבור ממכשיר אחר שמחובר לחשבון. אם זה המכשיר היחיד — לא תוכלו לחזור לחשבון. הרשימה הנוכחית תישאר במכשיר.", () => {
+    const message = account && account.googleLinked
+      ? "להתנתק מהחשבון במכשיר הזה? תוכלו לחזור בכל רגע עם \"המשך עם Google\". הרשימה הנוכחית תישאר במכשיר."
+      : "להתנתק מהחשבון במכשיר הזה? כדי לחזור תצטרכו קוד חיבור ממכשיר אחר שמחובר לחשבון. אם זה המכשיר היחיד — לא תוכלו לחזור לחשבון. הרשימה הנוכחית תישאר במכשיר.";
+    showConfirm(message, () => {
       closeSheet($.accountOverlay);
       dropAccount();
+      GoogleAuth.signedOut();
       showToast("התנתקת מהחשבון");
     });
   }
@@ -2624,6 +2659,9 @@
     $.registerPanel.classList.toggle("hidden", panel !== "register");
     $.linkPanel.classList.toggle("hidden", panel !== "link");
     openSheet($.welcomeOverlay);
+    const google = panel === "register" && GoogleAuth.available();
+    $.welcomeOrDivider.classList.toggle("hidden", !google);
+    if (google) GoogleAuth.mount($.welcomeOverlay);
   }
   function closeWelcome() {
     closeSheet($.welcomeOverlay);
@@ -2699,14 +2737,7 @@
 
     // Upload what was already on the device, then connect.
     sync = startSync();
-    items.forEach((item) => {
-      const add = { type: "add", item };
-      sync.send(...toWire(add, listId), add);
-      if (item.bought) {
-        const toggle = { type: "toggle", id: item.id, bought: true };
-        sync.send(...toWire(toggle, listId), toggle);
-      }
-    });
+    uploadItems(listId);
     sync.start();
     writeJSON(STORAGE_KEYS.welcomeSeen, true);
     requestPersistentStorage();
@@ -2785,6 +2816,208 @@
     } finally {
       setWelcomeBusy(false);
     }
+  }
+
+  /* ---------- Sign in with Google ----------
+   * Google Identity Services renders the button and hands back a signed ID token; the
+   * server verifies it and answers with this device's token for the linked account
+   * (server/auth.js). The client id comes from config.js, or from the server
+   * (GOOGLE_CLIENT_ID) and is then remembered.
+   * Not offered inside the Android app: Google blocks its web sign-in inside WebViews.
+   */
+  const GoogleAuth = (() => {
+    const CLIENT_ID_KEY = "shoppingList.googleClientId.v1";
+    const configured = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_CLIENT_ID) || "";
+    let clientId = configured || readJSON(CLIENT_ID_KEY, "") || "";
+    let gis = null; // Promise<google.accounts.id>
+    let initialized = false;
+    let busy = false;
+
+    const supported = () => !!BACKEND_URL && !Native.isApp;
+    const available = () => supported() && !!clientId;
+
+    /* Ask the server once per run whether Google sign-in is set up. */
+    let configAsked = false;
+    function refreshConfig() {
+      if (!supported() || configured || configAsked) return;
+      configAsked = true;
+      fetch(BACKEND_URL + "/api/auth/config")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((cfg) => {
+          if (!cfg) return;
+          const next = cfg.googleClientId || "";
+          if (next === clientId) return;
+          clientId = next;
+          writeJSON(CLIENT_ID_KEY, clientId);
+          initialized = false;
+          renderProfile();
+          if (isOpen($.welcomeOverlay) && !$.registerPanel.classList.contains("hidden")) {
+            $.welcomeOrDivider.classList.toggle("hidden", !available());
+            mount($.welcomeOverlay);
+          }
+        })
+        .catch(() => { configAsked = false; });
+    }
+
+    function load() {
+      if (gis) return gis;
+      gis = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://accounts.google.com/gsi/client";
+        script.async = true;
+        script.onload = () => (window.google && google.accounts && google.accounts.id ? resolve(google.accounts.id) : reject(new Error("gis missing")));
+        script.onerror = () => reject(new Error("gis load failed"));
+        document.head.appendChild(script);
+      });
+      gis.catch(() => { gis = null; }); // offline: try again next time a button is shown
+      return gis;
+    }
+
+    /* Render the Google button into every [data-google-slot] inside `root`. */
+    async function mount(root) {
+      if (!available()) return;
+      const slots = [...root.querySelectorAll("[data-google-slot]")];
+      slots.forEach((slot) => slot.classList.remove("hidden"));
+      let id;
+      try {
+        id = await load();
+      } catch (e) {
+        slots.forEach((slot) => slot.classList.add("hidden"));
+        return;
+      }
+      if (!initialized) {
+        id.initialize({
+          client_id: clientId,
+          callback: onCredential,
+          ux_mode: "popup",
+          auto_select: false,
+          cancel_on_tap_outside: true,
+          itp_support: true,
+          use_fedcm_for_button: true,
+        });
+        initialized = true;
+      }
+      const dark = document.documentElement.dataset.theme !== "light";
+      slots.forEach((slot) => {
+        const width = Math.min(400, Math.max(200, Math.round(slot.clientWidth || 300)));
+        const key = `${clientId}:${width}:${dark}`;
+        if (slot.dataset.rendered === key) return;
+        slot.dataset.rendered = key;
+        id.renderButton(slot, {
+          type: "standard",
+          theme: dark ? "filled_black" : "outline",
+          size: "large",
+          shape: "pill",
+          text: "continue_with",
+          logo_alignment: "center",
+          locale: "he",
+          width,
+        });
+      });
+    }
+
+    function status(text, isError) {
+      if (isOpen($.welcomeOverlay)) setWelcomeStatus(text, isError);
+      else if (text) showToast(text, isError ? 4000 : 60000);
+    }
+
+    async function onCredential(response) {
+      if (busy || !response || !response.credential) return;
+      busy = true;
+      status("מתחברים עם Google…");
+      try {
+        const headers = { "Content-Type": "application/json" };
+        if (account) headers.Authorization = "Bearer " + account.token;
+        const res = await backendFetch("/api/auth/google", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ credential: response.credential }),
+        }, (text) => status(text));
+        if (!res.ok) {
+          const text = res.status === 429 ? "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות."
+            : res.body.code === "GOOGLE_DISABLED" ? "התחברות עם Google עדיין לא הוגדרה בשרת."
+            : res.body.code === "GOOGLE_INVALID" ? "Google לא אישר את ההתחברות. נסו שוב."
+            : "ההתחברות נכשלה. נסו שוב.";
+          status(text, true);
+          return;
+        }
+        enterGoogleAccount(res.body);
+      } catch (e) {
+        status("השרת לא הגיב. נסו שוב בעוד רגע.", true);
+      } finally {
+        busy = false;
+      }
+    }
+
+    function signedOut() {
+      // Don't let Google silently pick the same account right after an explicit sign-out.
+      if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    }
+
+    return { available, mount, refreshConfig, signedOut };
+  })();
+
+  /*
+   * Apply a Google sign-in answer: { token, user, email, lists, created, merged }.
+   * Same token as before = this device's account was linked (or merged into the Google
+   * account): keep everything, just refresh. Otherwise the device enters that account,
+   * like pairing does; a brand-new account gets this device's local items uploaded.
+   */
+  function enterGoogleAccount({ token, user, email, lists: serverLists, created, merged }) {
+    if (account && account.token === token) {
+      account.email = email || account.email || null;
+      applyUser(user);
+      applyLists(serverLists);
+      if (isOpen($.welcomeOverlay)) closeWelcome();
+      renderProfile();
+      toast(merged
+        ? { text: "החשבון שוחזר — כל הרשימות חזרו", icon: "🎉", ms: 4500 }
+        : { text: "החשבון מחובר ל-Google. מעכשיו הוא לא ילך לאיבוד", icon: "🛡️", ms: 4000 });
+      requestPersistentStorage();
+      return;
+    }
+
+    if (account) dropAccount(); // switching to another Google account
+    const localItems = items.slice();
+    account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false, email: email || null };
+    applyUser(user);
+    lists = serverLists;
+    saveLists();
+    setActiveList(ownListId());
+    rowRefs.forEach((ref) => ref.row.remove());
+    rowRefs.clear();
+
+    sync = startSync();
+    if (created && localItems.length) {
+      // New account: its empty list takes over what this device had.
+      const listId = activeListId;
+      listInfo = { listId, ownerId: user.userId, name: null, members: [{ userId: user.userId, username: user.username }] };
+      items = localItems.map((i) => ({ ...i, addedBy: user.userId }));
+      saveItems();
+      uploadItems(listId);
+    } else {
+      loadListCache(activeListId); // existing account: its lists come from the server; local-only items stay put
+    }
+    sync.start();
+    writeJSON(STORAGE_KEYS.welcomeSeen, true);
+    requestPersistentStorage();
+    if (isOpen($.welcomeOverlay)) closeWelcome();
+    render();
+    renderAccountUI();
+    renderProfile();
+    showToast(created ? `ברוכים הבאים, ${user.username}! 🎉` : `ברוך שובך, ${user.username} ✓`);
+  }
+
+  /* Queue every item on screen for upload to `listId` (a new account taking over the device's list). */
+  function uploadItems(listId) {
+    items.forEach((item) => {
+      const add = { type: "add", item };
+      sync.send(...toWire(add, listId), add);
+      if (item.bought) {
+        const toggle = { type: "toggle", id: item.id, bought: true };
+        sync.send(...toWire(toggle, listId), toggle);
+      }
+    });
   }
 
   /* ---------- Pair another device (this device shows a one-time 6-digit code) ---------- */
@@ -3114,6 +3347,7 @@
     renderAccountUI();
     renderNotifySetting();
     setupVoice();
+    GoogleAuth.refreshConfig();
 
     const hasInvite = BACKEND_URL && !!readJSON(STORAGE_KEYS.pendingJoin, null);
     if (account) {
