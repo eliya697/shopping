@@ -21,7 +21,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Every test must pass before anything is published.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+
+      - name: Frontend tests
+        run: node tests/parser.test.js
+
+      - name: Install server dependencies
+        working-directory: server
+        run: npm ci
+
+      - name: Server tests (against a throwaway local server)
+        working-directory: server
+        env:
+          PORT: 3000
+          DB_PATH: ${{ runner.temp }}/ci.db
+          ADMIN_SECRET_KEY: test-admin-secret-key-123
+        run: |
+          node server.js > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://localhost:3000/health >/dev/null && break; sleep 1; done
+          npm test || { echo "--- server log ---"; cat "$RUNNER_TEMP/server.log"; exit 1; }
+
   deploy:
+    needs: test
     runs-on: ubuntu-latest
     environment:
       name: github-pages
