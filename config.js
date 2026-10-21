@@ -1,7 +1,8 @@
 /*
  * Runtime configuration.
  *
- * BACKEND_URL: the URL of the Node.js server (Render / Railway / Fly.io), without a
+ * BACKEND_URL: the URL of the Node.js server (also listed in index.html's and admin.html's
+ * Content-Security-Policy connect-src — change it there too) (Render / Railway / Fly.io), without a
  * trailing slash, e.g. "https://shopping-list-server.onrender.com".
  * Leave it empty to run the app in local-only mode (no accounts, no sharing).
  *

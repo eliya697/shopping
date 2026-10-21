@@ -21,6 +21,7 @@ const express = require("express");
 const { OAuth2Client } = require("google-auth-library");
 const store = require("./db");
 const roles = require("./roles");
+const { slidingWindow } = require("./rate-limit");
 
 const clientId = () => (process.env.GOOGLE_CLIENT_ID || "").trim();
 
@@ -32,17 +33,7 @@ async function verifyWithGoogle(credential) {
 }
 
 /* Per-IP limit on sign-in attempts (each one costs a key fetch + a database round trip). */
-const hits = new Map();
-const LIMIT = 30;
-const WINDOW_MS = 15 * 60 * 1000;
-function rateLimited(ip) {
-  const now = Date.now();
-  const recent = (hits.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  recent.push(now);
-  hits.set(ip, recent);
-  return recent.length > LIMIT;
-}
-setInterval(() => hits.clear(), WINDOW_MS).unref();
+const signInLimit = slidingWindow({ limit: 30, windowMs: 15 * 60 * 1000 });
 
 const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
 const nameFrom = (p) => String(p.given_name || p.name || (p.email || "").split("@")[0] || "משתמש").trim().slice(0, 30);
@@ -107,7 +98,7 @@ function authRouter(sockets, { verify = verifyWithGoogle } = {}) {
 
   router.post("/google", async (req, res) => {
     if (!clientId()) return res.status(501).json({ error: "Google sign-in is not configured", code: "GOOGLE_DISABLED" });
-    if (rateLimited(req.ip)) return res.status(429).json({ error: "too many attempts, try later", code: "RATE_LIMITED" });
+    if (signInLimit.hit(req.ip)) return res.status(429).json({ error: "too many attempts, try later", code: "RATE_LIMITED" });
     const credential = typeof req.body?.credential === "string" ? req.body.credential : "";
     if (!credential || credential.length > 4096) return res.status(400).json({ error: "credential is required" });
 

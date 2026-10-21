@@ -15,8 +15,12 @@
  * supermarket) becomes one notification after BATCH_MS of quiet, at most MAX_WAIT_MS
  * after the first change: "Dana added 5 items: milk, bread, eggs…".
  *
+ * The same batched text also goes to the members' open apps as a "list:activity" socket
+ * event, so someone looking at another list still hears about this one (sockets only
+ * carry item events for the list on screen).
+ *
  * Needs VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (generate: npx web-push generate-vapid-keys).
- * Without them push is off and the app falls back to in-app notices.
+ * Without them push is off; the socket notices still work.
  */
 
 const express = require("express");
@@ -74,8 +78,10 @@ function describeBatch(who, { added, bought, finished }) {
   return parts.join(" ");
 }
 
-function createNotifier({ send = webPushSend, vapid = loadVapid(), batchMs = BATCH_MS, maxWaitMs = MAX_WAIT_MS } = {}) {
+/* io: the Socket.io server, for live "list:activity" notices ("user:<id>" rooms, see sockets.js). */
+function createNotifier({ send = webPushSend, vapid = loadVapid(), io = null, batchMs = BATCH_MS, maxWaitMs = MAX_WAIT_MS } = {}) {
   const enabled = !!vapid;
+  const active = enabled || !!io; // anything to deliver to at all
   const batches = new Map(); // `${listId}|${actorId}` -> { listId, actor, added:Set, bought:Set, timer, deadline }
 
   /* Delivers `payload` to every subscription of `userIds`, pruning subscriptions the browser dropped. */
@@ -91,13 +97,15 @@ function createNotifier({ send = webPushSend, vapid = loadVapid(), batchMs = BAT
     return results.filter((r) => r === "sent").length;
   }
 
-  /* Everyone on the list except the person who acted. */
+  /* Everyone on the list except the person who acted: open apps by socket, devices by push. */
   async function toListMembers(listId, actorId, makePayload) {
     const list = await store.getList(listId);
     if (!list) return 0;
     const others = list.members.map((m) => m.userId).filter((id) => id !== actorId);
     if (!others.length) return 0;
-    return deliver(others, { listId, url: `./?list=${encodeURIComponent(listId)}`, tag: `list-${listId}`, ...makePayload(list) });
+    const payload = { listId, url: `./?list=${encodeURIComponent(listId)}`, tag: `list-${listId}`, ...makePayload(list) };
+    if (io) others.forEach((id) => io.to(`user:${id}`).emit("list:activity", { listId, title: payload.title, body: payload.body }));
+    return deliver(others, payload);
   }
 
   async function flush(key) {
@@ -121,7 +129,7 @@ function createNotifier({ send = webPushSend, vapid = loadVapid(), batchMs = BAT
   }
 
   function queue(listId, actor, kind, itemId) {
-    if (!enabled) return;
+    if (!active) return;
     const key = `${listId}|${actor.userId}`;
     let batch = batches.get(key);
     const now = Date.now();
@@ -144,11 +152,11 @@ function createNotifier({ send = webPushSend, vapid = loadVapid(), batchMs = BAT
     publicKey: vapid ? vapid.publicKey : null,
     itemAdded: (listId, actor, itemId) => queue(listId, actor, "add", itemId),
     itemToggled: (listId, actor, itemId, isCompleted) => queue(listId, actor, isCompleted ? "bought" : "unbought", itemId),
-    listCleared: (listId, actor) => enabled && safe(toListMembers(listId, actor.userId, (list) => ({
+    listCleared: (listId, actor) => active && safe(toListMembers(listId, actor.userId, (list) => ({
       title: listTitle(list),
       body: `${actor.username} ניקה/תה את כל הרשימה`,
     }))),
-    memberJoined: (listId, user) => enabled && safe(toListMembers(listId, user.userId, (list) => ({
+    memberJoined: (listId, user) => active && safe(toListMembers(listId, user.userId, (list) => ({
       title: listTitle(list),
       body: `${user.username} הצטרף/ה לרשימה 👋`,
     }))),

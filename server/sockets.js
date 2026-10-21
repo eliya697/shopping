@@ -9,6 +9,11 @@ const CATEGORIES = new Set([
 ]);
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const LIMITS = { text: 80, quantity: 30, notes: 200, listName: 40, username: 30 };
+/* Caps that keep one account (or a runaway script) from filling the database. */
+const MAX_ITEMS_PER_LIST = 500;
+const MAX_LISTS_PER_USER = 50;
+const ERR_LIST_FULL = "list is full";
+const ERR_TOO_MANY_LISTS = "too many lists";
 
 /* Brute-force guard for invite codes: max failed attempts per user per window. */
 const JOIN_FAILS_MAX = 10;
@@ -167,6 +172,7 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
       const listId = requireId(payload.listId, "listId");
       const name = cleanText(payload.name, LIMITS.listName);
       if (await store.getList(listId)) fail("list id already in use");
+      if ((await store.ownedListCount(me.userId)) >= MAX_LISTS_PER_USER) fail(ERR_TOO_MANY_LISTS);
       const list = await store.createList(listId, me.userId, name);
       await pushLists(me.userId);
       return { list };
@@ -283,6 +289,7 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
       // instead of creating a duplicate. The client remaps its id to ours.
       const duplicate = await store.findOpenDuplicate(listId, text);
       if (duplicate) return { item: duplicate, mergedInto: duplicate.itemId };
+      if ((await store.itemCount(listId)) >= MAX_ITEMS_PER_LIST) fail(ERR_LIST_FULL);
 
       const item = await store.addItem(listId, {
         itemId,

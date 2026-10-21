@@ -2,6 +2,10 @@
 <html lang="he" dir="rtl">
 <head>
 <meta charset="UTF-8">
+<!-- Only this site, the backend (config.js) and Google sign-in may run code or be contacted.
+     Changing BACKEND_URL in config.js? Update connect-src here too. Removed from the Android
+     build by scripts/build-web.js (Capacitor injects its own inline bridge script). -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' 'unsafe-inline' https://accounts.google.com/gsi/style; img-src 'self' data: blob: https://*.googleusercontent.com; connect-src 'self' https://shopping-list-server-rgxc.onrender.com wss://shopping-list-server-rgxc.onrender.com http://localhost:3000 ws://localhost:3000 http://127.0.0.1:3000 ws://127.0.0.1:3000 https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="theme-color" content="#0f172a">
 <meta name="mobile-web-app-capable" content="yes">
@@ -14,15 +18,7 @@
 <link rel="icon" href="icons/icon-192.png" type="image/png" sizes="192x192">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
 <link rel="stylesheet" href="style.css">
-<script>
-  try {
-    // Dark is the default; "light" is opt-in from the Profile tab.
-    var savedTheme = localStorage.getItem("shoppingList.theme.v1");
-    document.documentElement.setAttribute("data-theme", savedTheme === "light" ? "light" : "dark");
-  } catch (e) {
-    document.documentElement.setAttribute("data-theme", "dark");
-  }
-</script>
+<script src="theme-init.js"></script>
 </head>
 <body data-tab="home">
 <!-- Slow-moving glow behind every view -->

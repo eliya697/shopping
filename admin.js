@@ -373,6 +373,22 @@
     }
   }
 
+  async function cleanupAccounts() {
+    if (!confirm("למחוק חשבונות שלא נכנסו אליהם 90 יום, בלי Google, בלי פריטים ובלי רשימות משותפות?")) return;
+    const button = $("cleanupAccountsBtn");
+    const label = button.textContent;
+    setBusy(button, true, "מנקה…");
+    try {
+      const res = await api("/cleanup-accounts", { method: "POST" });
+      toast(res.deleted ? `נמחקו ${numberFmt.format(res.deleted)} חשבונות נטושים${res.more ? " — הריצו שוב להמשך" : ""}` : "אין חשבונות נטושים");
+      await Promise.all([loadUsers(), loadLists(), loadHealth()]);
+    } catch (err) {
+      if (err.status !== 401) toast("הניקוי נכשל: " + err.message, 5000);
+    } finally {
+      setBusy(button, false, label);
+    }
+  }
+
   async function downloadBackup() {
     const button = $("backupBtn");
     const label = button.textContent;
@@ -433,6 +449,7 @@
   $("logoutBtn").addEventListener("click", logout);
   $("refreshBtn").addEventListener("click", refreshAll);
   $("cleanupBtn").addEventListener("click", cleanup);
+  $("cleanupAccountsBtn").addEventListener("click", cleanupAccounts);
   $("backupBtn").addEventListener("click", downloadBackup);
   $("usersFilter").addEventListener("input", renderUsers);
   $("listsFilter").addEventListener("input", renderLists);

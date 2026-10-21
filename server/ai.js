@@ -221,7 +221,16 @@ function refund(userId) {
   const recent = hits.get(userId);
   if (recent && recent.length) recent.pop();
 }
-setInterval(() => hits.clear(), 3600 * 1000).unref();
+// A sliding window: only forget timestamps older than an hour (clearing everything at once
+// would hand every user a fresh hour's quota right after they used up the last one).
+setInterval(() => {
+  const now = Date.now();
+  for (const [userId, list] of hits) {
+    const recent = list.filter((t) => now - t < 3600 * 1000);
+    if (recent.length) hits.set(userId, recent);
+    else hits.delete(userId);
+  }
+}, 10 * 60 * 1000).unref();
 setInterval(() => {
   const now = Date.now();
   for (const [m, until] of health.cooldown) if (until <= now) health.cooldown.delete(m);
@@ -764,27 +773,32 @@ async function streamGemini({ apiKey, history, message, listItems, image = null,
  * database, a signed-in user under the hourly limit, and a clean history. Answers the
  * request itself (and returns null) when something is missing.
  */
-async function prepareChat(req, res, { allowImage = false } = {}) {
-  const apiKey = geminiKey();
-  if (!apiKey) {
-    res.status(503).json({
+/*
+ * Runs BEFORE the body is parsed: the key, the database and the account are checked
+ * from the headers alone, so nobody without an account can make the server read and
+ * parse a multi-megabyte body.
+ */
+async function requireChatUser(req, res, next) {
+  if (!geminiKey()) {
+    return res.status(503).json({
       error: "AI assistant is not configured",
       code: "AI_DISABLED",
       message: "מפתח GEMINI_API_KEY חסר בשרת (Render)",
     });
-    return null;
   }
   if (!store.isReady()) {
-    res.set("Retry-After", "3").status(503).json({ error: "server is starting, try again", code: "SERVER_UNAVAILABLE" });
-    return null;
+    return res.set("Retry-After", "3").status(503).json({ error: "server is starting, try again", code: "SERVER_UNAVAILABLE" });
   }
-
   const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
   const user = token ? await store.findUserByToken(token) : null;
-  if (!user) {
-    res.status(401).json({ error: "sign in to use the assistant", code: "INVALID_TOKEN" });
-    return null;
-  }
+  if (!user) return res.status(401).json({ error: "sign in to use the assistant", code: "INVALID_TOKEN" });
+  req.chatUser = user;
+  next();
+}
+
+async function prepareChat(req, res, { allowImage = false } = {}) {
+  const apiKey = geminiKey();
+  const user = req.chatUser;
 
   const body = req.body || {};
   let image = null;
@@ -918,7 +932,7 @@ function aiRouter() {
   });
 
   /* The original request/response endpoint (kept for app versions without streaming). */
-  router.post("/chat", smallJson, async (req, res) => {
+  router.post("/chat", requireChatUser, smallJson, async (req, res) => {
     const chat = await prepareChat(req, res);
     if (!chat) return;
     const cacheKey = promptCacheKey("chat", chat);
@@ -951,7 +965,7 @@ function aiRouter() {
    *   event: error  data: { code, reason, message, detail, retryAfter } same shape as /chat errors
    * plus ": ping" comment lines while Gemini is quiet.
    */
-  router.post("/chat/stream", photoJson, async (req, res) => {
+  router.post("/chat/stream", requireChatUser, photoJson, async (req, res) => {
     const chat = await prepareChat(req, res, { allowImage: true });
     if (!chat) return;
 

@@ -17,6 +17,7 @@ const APP_SHELL = [
   "./style.css",
   "./app.js",
   "./config.js",
+  "./theme-init.js",
   "./local-db.js",
   "./categories.js",
   "./item-parser.js",

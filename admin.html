@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https://shopping-list-server-rgxc.onrender.com http://localhost:3000 http://127.0.0.1:3000; object-src 'none'; base-uri 'self'; form-action 'self'">
 <title>ניהול מערכת</title>
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <style>
@@ -163,6 +164,7 @@
       <div class="section-head"><h2>כלי מסד נתונים</h2></div>
       <div class="tools">
         <button id="cleanupBtn">🧹 ניקוי פריטים שנקנו לפני יותר מ-14 יום</button>
+        <button class="ghost" id="cleanupAccountsBtn">👻 מחיקת חשבונות נטושים (90 יום, ריקים)</button>
         <button class="ghost" id="backupBtn">⬇️ הורדת גיבוי (JSON)</button>
       </div>
       <p class="tool-note dim">הגיבוי כולל את כל הטבלאות, כולל גיבובי הטוקנים של המשתמשים — שמרו אותו במקום מאובטח.</p>

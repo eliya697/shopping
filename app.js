@@ -1718,6 +1718,7 @@
     const text = {
       offline: "הפעולה דורשת חיבור לשרת — נסו שוב כשתהיו מחוברים",
       timeout: "השרת לא הגיב, נסו שוב",
+      "too many lists": "הגעתם למספר הרשימות המרבי (50). מחקו רשימה ישנה כדי ליצור חדשה",
     }[res.error];
     showToast(text || "הפעולה נכשלה", 3000);
   };
@@ -2696,6 +2697,21 @@
       renderAccountUI();
     });
 
+    // Someone changed one of my OTHER lists (the list on screen shows each change itself).
+    client.on("list:activity", ({ listId, body } = {}) => {
+      if (!body || listId === activeListId) return;
+      const meta = lists.find((l) => l.listId === listId);
+      if (!meta) return;
+      toast({
+        key: "activity:" + listId,
+        text: `${listDisplayName(meta)}: ${body}`,
+        icon: "🛒",
+        ms: 6000,
+        remote: true,
+        action: { label: "פתיחה", fn: () => { switchList(listId); openShop(); } },
+      });
+    });
+
     client.on("list:member_joined", ({ listId, user }) => {
       if (listId === activeListId && user.userId !== account.userId) showToast(`${user.username} הצטרפ/ה לרשימה 👋`, 3000);
     });
@@ -2761,7 +2777,10 @@
     });
 
     // Server refused a queued change: re-sync so the screen matches the truth.
-    client.on("op_rejected", () => client.join());
+    client.on("op_rejected", ({ error } = {}) => {
+      if (error === "list is full") showToast("הרשימה מלאה (500 פריטים). נקו פריטים שסומנו כדי להוסיף עוד", 5000);
+      client.join();
+    });
 
     // Fired only after the server's database confirmed the token is unknown or blocked
     // (INVALID_TOKEN / USER_BANNED). Cold starts, timeouts and DB hiccups never get here:
@@ -3126,7 +3145,8 @@
    * account): keep everything, just refresh. Otherwise the device enters that account,
    * like pairing does; a brand-new account gets this device's local items uploaded.
    */
-  function enterGoogleAccount({ token, user, email, lists: serverLists, created, merged }) {
+  function enterGoogleAccount(answer) {
+    const { token, user, email, lists: serverLists, merged } = answer;
     if (account && account.token === token) {
       account.email = email || account.email || null;
       applyUser(user);
@@ -3140,8 +3160,34 @@
       return;
     }
 
-    if (account) dropAccount(); // switching to another Google account
-    const localItems = items.slice();
+    if (account) {
+      switchGoogleAccount(answer);
+      return;
+    }
+    startGoogleSession(answer, true);
+  }
+
+  /*
+   * This device was on an account linked to a different Google account: the person is
+   * switching accounts. Send what's still queued first; if that's impossible (offline),
+   * ask before dropping it. The old account's items are not carried into the new one —
+   * it may be someone else's family list.
+   */
+  async function switchGoogleAccount(answer) {
+    if (sync && sync.pendingCount) await sync.flush();
+    const unsent = sync ? sync.pendingCount : 0;
+    const go = () => {
+      dropAccount();
+      startGoogleSession(answer, false);
+    };
+    if (!unsent) return go();
+    if (isOpen($.welcomeOverlay)) closeWelcome();
+    showConfirm(`בחשבון "${account.username}" יש ${unsent} שינויים שעוד לא נשלחו לשרת, והם יימחקו אם תחליפו חשבון עכשיו. להחליף בכל זאת?`, go);
+  }
+
+  /* Enter the account from a Google sign-in answer on a device that has no account now. */
+  function startGoogleSession({ token, user, email, lists: serverLists, created }, carryLocalItems) {
+    const localItems = carryLocalItems ? items.slice() : [];
     account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false, email: email || null };
     applyUser(user);
     lists = serverLists;

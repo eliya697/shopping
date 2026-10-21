@@ -25,6 +25,7 @@ const crypto = require("crypto");
 const express = require("express");
 const store = require("./db");
 const roles = require("./roles");
+const { slidingWindow } = require("./rate-limit");
 
 const MIN_KEY_LENGTH = 16;
 // ADMIN_SECRET_KEY is the documented name; the others are accepted (with a warning) to survive typos.
@@ -63,13 +64,11 @@ const ENABLED = !keyConfig.reason;
 const ADMIN_EMAIL = roles.adminEmail();
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000;
 const CLEANUP_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+const ABANDONED_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
-/* Login brute-force guard: max failed attempts per IP per window. */
-const LOGIN_FAILS_MAX = 5;
-const LOGIN_FAILS_WINDOW_MS = 15 * 60 * 1000;
-const loginFails = new Map();
-setInterval(() => loginFails.clear(), LOGIN_FAILS_WINDOW_MS).unref();
+/* Login brute-force guard: max failed attempts per IP per window (sliding). */
+const loginFails = slidingWindow({ limit: 5, windowMs: 15 * 60 * 1000 });
 
 /* Constant-time comparison of two arbitrary strings. */
 function safeEqual(a, b) {
@@ -106,16 +105,8 @@ const handle = (fn) => async (req, res) => {
 };
 
 /* Shared brute-force guard for every endpoint that checks ADMIN_SECRET_KEY. */
-function loginBlocked(ip) {
-  const record = loginFails.get(ip);
-  return !!record && Date.now() - record.since < LOGIN_FAILS_WINDOW_MS && record.count >= LOGIN_FAILS_MAX;
-}
-function recordLoginFailure(ip) {
-  const now = Date.now();
-  const record = loginFails.get(ip);
-  const fresh = !record || now - record.since >= LOGIN_FAILS_WINDOW_MS;
-  loginFails.set(ip, fresh ? { since: now, count: 1 } : { ...record, count: record.count + 1 });
-}
+const loginBlocked = (ip) => loginFails.blocked(ip);
+const recordLoginFailure = (ip) => loginFails.hit(ip);
 /* Both compared every time, so timing doesn't reveal which one was wrong. */
 function credentialsOk(body) {
   const emailOk = safeEqual(roles.normalizeEmail(body?.email), ADMIN_EMAIL);
@@ -154,7 +145,7 @@ function adminRouter(sockets, requireAdmin) {
       recordLoginFailure(req.ip);
       return res.status(401).json({ error: "invalid credentials" });
     }
-    loginFails.delete(req.ip);
+    loginFails.reset(req.ip);
     res.json(issueToken());
   });
 
@@ -179,7 +170,7 @@ function adminRouter(sockets, requireAdmin) {
       recordLoginFailure(req.ip);
       return res.status(401).json({ error: "invalid credentials" });
     }
-    loginFails.delete(req.ip);
+    loginFails.reset(req.ip);
 
     const existing = await store.findUserByEmail(ADMIN_EMAIL);
     if (existing && existing.userId !== user.userId) {
@@ -285,6 +276,20 @@ function adminRouter(sockets, requireAdmin) {
     sockets.itemsPurged(byList);
     console.log(`[admin] cleanup removed ${deleted} checked items older than ${new Date(cutoff).toISOString()}`);
     res.json({ ok: true, deleted, lists: Object.keys(byList).length, cutoff });
+  }));
+
+  /* Deletes accounts unused for 90 days that hold nothing (see store.findAbandonedAccounts). */
+  router.post("/cleanup-accounts", handle(async (_req, res) => {
+    const ids = await store.findAbandonedAccounts(ABANDONED_AGE_MS);
+    let deleted = 0;
+    for (const userId of ids) {
+      const result = await store.adminDeleteUser(userId);
+      if (!result) continue;
+      await sockets.userDeleted(result);
+      deleted++;
+    }
+    console.log(`[admin] removed ${deleted} abandoned accounts`);
+    res.json({ ok: true, deleted, more: ids.length >= 500 });
   }));
 
   router.get("/export", handle(async (_req, res) => {

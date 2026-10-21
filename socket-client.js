@@ -32,6 +32,7 @@
     "list:shared_notification",
     "list:removed",
     "list:member_joined",
+    "list:activity",
     "item:added",
     "item:toggled",
     "item:updated",
@@ -280,7 +281,13 @@
           try {
             res = await this.socket.timeout(ACK_TIMEOUT_MS).emitWithAck(entry.event, entry.payload);
           } catch (e) {
-            break; // no ack in time; retry on the next flush/reconnect
+            // No ack in time (slow database, packet stuck behind a dying connection).
+            // A reconnect retries too, but the socket may well stay connected: retry on a
+            // timer, or the change would sit in the outbox until the user's next tap.
+            // Safe to resend: every server operation is idempotent.
+            clearTimeout(this.flushRetryTimer);
+            this.flushRetryTimer = setTimeout(() => this.flush(), FLUSH_RETRY_MS);
+            break;
           }
           // Server couldn't process it right now (e.g. database blip): keep it queued and retry.
           if (res && !res.ok && res.retryable && this.queue[0] === entry) {

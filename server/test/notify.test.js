@@ -34,8 +34,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await store.savePushSubscription(rina.user.userId, sub("rina"));
 
   const sent = [];
+  const live = []; // socket "list:activity" notices
+  const io = { to: (room) => ({ emit: (event, data) => live.push({ room, event, data }) }) };
   const notifier = createNotifier({
     vapid: { publicKey: "test" },
+    io,
     batchMs: 50,
     maxWaitMs: 1000,
     send: async (subscription, payload, options) => {
@@ -56,6 +59,9 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.equal(sent[0].payload.listId, dana.listId);
   assert(sent[0].payload.url.includes(dana.listId));
   assert.match(sent[0].options.topic, /^[A-Za-z0-9_-]{1,32}$/);
+  // The same notice reached Yossi's open app (and only his) as a socket event.
+  assert.deepEqual(live.map((l) => [l.room, l.event]), [[`user:${yossi.user.userId}`, "list:activity"]]);
+  assert.equal(live[0].data.body, "דנה הוסיף/ה 3 פריטים: חלב, לחם, ביצים");
 
   // The dead subscription was pruned.
   const left = await store.pushSubscriptionsFor([yossi.user.userId]);
@@ -96,6 +102,18 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   assert.equal((await store.pushSubscriptionsFor([rina.user.userId])).length, 1);
   await store.mergeAccounts(rina.user.userId, yossi.user.userId);
   assert.equal((await store.pushSubscriptionsFor([yossi.user.userId])).length, 2);
+
+  // Without VAPID keys there's no push, but open apps still get the socket notice.
+  const liveOnly = [];
+  const socketOnly = createNotifier({
+    vapid: null,
+    io: { to: (room) => ({ emit: (event, data) => liveOnly.push({ room, data }) }) },
+    batchMs: 20,
+    send: () => { throw new Error("must not push"); },
+  });
+  socketOnly.itemAdded(dana.listId, dana.user, ids[1]);
+  await wait(80);
+  assert(liveOnly.length >= 1 && liveOnly.every((l) => l.room !== `user:${dana.user.userId}`));
 
   // Without VAPID keys nothing is sent and nothing throws.
   const off = createNotifier({ vapid: null, send: () => { throw new Error("must not send"); } });

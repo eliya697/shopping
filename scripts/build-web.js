@@ -25,6 +25,7 @@ const FILES = [
   "icons/apple-touch-icon.png",
   "icons/badge-96.png",
   "config.js",
+  "theme-init.js",
   "local-db.js",
   "categories.js",
   "item-parser.js",
@@ -47,6 +48,13 @@ for (const file of FILES) {
   fs.mkdirSync(path.dirname(to), { recursive: true });
   fs.copyFileSync(from, to);
 }
+
+// The web Content-Security-Policy blocks inline scripts, and Capacitor injects its native
+// bridge as one: the Android copy of index.html goes without it (it only loads bundled files).
+const outHtml = path.join(OUT, "index.html");
+const stripped = fs.readFileSync(outHtml, "utf8").replace(/<meta http-equiv="Content-Security-Policy"[^>]*>\s*/, "");
+if (/Content-Security-Policy/.test(stripped.replace(/<!--[\s\S]*?-->/g, ""))) throw new Error("build-web: could not strip the CSP");
+fs.writeFileSync(outHtml, stripped);
 
 // Every <script src> in index.html must be bundled, or the app breaks only on Android.
 const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");

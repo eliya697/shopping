@@ -127,6 +127,7 @@ async function migrate() {
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_lists_share_code ON lists(share_code)");
   steps.push("CREATE INDEX IF NOT EXISTS idx_items_completed ON items(is_completed, updated_at)");
+  steps.push("CREATE INDEX IF NOT EXISTS idx_lists_owner ON lists(owner_id)");
   await writeBatch(steps);
 }
 
@@ -402,6 +403,10 @@ async function createList(listId, ownerId, name) {
 
 const renameList = async (listId, name) => (await run("UPDATE lists SET name = ? WHERE list_id = ?", [name, listId])) > 0;
 const deleteList = async (listId) => (await writeBatch(deleteListStmts(listId)))[2].rowsAffected > 0;
+const ownedListCount = async (userId) =>
+  Number((await get("SELECT COUNT(*) AS n FROM lists WHERE owner_id = ?", [userId])).n);
+const itemCount = async (listId) =>
+  Number((await get("SELECT COUNT(*) AS n FROM items WHERE list_id = ?", [listId])).n);
 const membershipCount = async (userId) =>
   (await get("SELECT COUNT(*) AS n FROM list_members WHERE user_id = ?", [userId])).n;
 
@@ -643,6 +648,24 @@ async function purgeCompleted(olderThanMs) {
   return { cutoff, deleted: found.rows.length, byList };
 }
 
+/*
+ * Accounts nobody will come back to: not used for `olderThanMs`, no Google account or
+ * verified email (so they can't be recovered anyway), no items in any list they own, and
+ * not sharing a list with anyone. Typically a guest account from an invite link, or a
+ * name typed once and abandoned. Deleting one loses nothing a person could still reach.
+ */
+async function findAbandonedAccounts(olderThanMs, limit = 500) {
+  const rows = await all(`
+    SELECT u.user_id FROM users u
+     WHERE COALESCE(u.last_seen_at, u.created_at) < ?
+       AND u.google_sub IS NULL AND u.email IS NULL
+       AND NOT EXISTS (SELECT 1 FROM lists l JOIN items i ON i.list_id = l.list_id WHERE l.owner_id = u.user_id)
+       AND NOT EXISTS (SELECT 1 FROM list_members m JOIN list_members o ON o.list_id = m.list_id AND o.user_id <> m.user_id
+                        WHERE m.user_id = u.user_id)
+     LIMIT ?`, [Date.now() - olderThanMs, limit]);
+  return rows.map((r) => r.user_id);
+}
+
 /* Full JSON dump (includes token hashes so it can be restored; treat as sensitive). */
 async function exportAll() {
   const [users, tokens, lists, members, items] = await readBatch([
@@ -698,6 +721,8 @@ module.exports = {
   renameList,
   deleteList,
   membershipCount,
+  ownedListCount,
+  itemCount,
   getShareCode,
   findListIdByCode,
   isMember,
@@ -718,5 +743,6 @@ module.exports = {
   adminDeleteUser,
   adminDeleteList,
   purgeCompleted,
+  findAbandonedAccounts,
   exportAll,
 };

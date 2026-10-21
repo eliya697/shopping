@@ -12,6 +12,7 @@ const aiRouter = require("./ai");
 const pairingRouter = require("./pairing");
 const authRouter = require("./auth");
 const { createNotifier, pushRouter } = require("./notify");
+const { slidingWindow } = require("./rate-limit");
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -71,7 +72,7 @@ const io = new Server(server, {
   pingInterval: 25000,
   pingTimeout: 20000,
 });
-const notifier = createNotifier();
+const notifier = createNotifier({ io });
 const sockets = attachSockets(io, notifier);
 
 app.set("trust proxy", 1); // Render/Railway/Fly sit behind a proxy; needed for req.ip
@@ -101,21 +102,11 @@ function requireDb(_req, res, next) {
   res.set("Retry-After", "3").status(503).json({ error: "server is starting, try again", code: "SERVER_UNAVAILABLE" });
 }
 
-/* Tiny in-memory rate limit for account creation. */
-const registerHits = new Map();
-const REGISTER_LIMIT = 20;
-const REGISTER_WINDOW_MS = 60 * 60 * 1000;
-function registerRateLimited(ip) {
-  const now = Date.now();
-  const hits = (registerHits.get(ip) || []).filter((t) => now - t < REGISTER_WINDOW_MS);
-  hits.push(now);
-  registerHits.set(ip, hits);
-  return hits.length > REGISTER_LIMIT;
-}
-setInterval(() => registerHits.clear(), REGISTER_WINDOW_MS).unref();
+/* Account creation: 20 per IP per hour. */
+const registerLimit = slidingWindow({ limit: 20, windowMs: 60 * 60 * 1000 });
 
 app.post("/api/register", requireDb, async (req, res) => {
-  if (registerRateLimited(req.ip)) return res.status(429).json({ error: "too many accounts, try later" });
+  if (registerLimit.hit(req.ip)) return res.status(429).json({ error: "too many accounts, try later" });
   const username = typeof req.body?.username === "string" ? req.body.username.trim().slice(0, 30) : "";
   if (!username) return res.status(400).json({ error: "username is required" });
   const { user, token, listId } = await store.createUser(username);
