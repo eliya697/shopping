@@ -115,6 +115,39 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   await wait(80);
   assert(liveOnly.length >= 1 && liveOnly.every((l) => l.room !== `user:${dana.user.userId}`));
 
+  // The Android app's FCM token gets the same notice through FCM; browsers through Web Push.
+  const kobi = await store.createUser("קובי");
+  await store.addMember(dana.listId, kobi.user.userId);
+  await store.savePushSubscription(kobi.user.userId, { endpoint: "fcm:tok-kobi-phone-0000000001", p256dh: "", auth: "" });
+  await store.savePushSubscription(kobi.user.userId, { endpoint: "fcm:tok-kobi-dead-0000000002", p256dh: "", auth: "" });
+  await store.savePushSubscription(kobi.user.userId, sub("kobi-web"));
+  const webSent = [];
+  const fcmSent = [];
+  const both = createNotifier({
+    vapid: { publicKey: "test" },
+    batchMs: 20,
+    send: async (s, payload) => { webSent.push(s.endpoint); return "sent"; },
+    sendFcm: async (token, payload) => { fcmSent.push({ token, payload }); return token.includes("dead") ? "gone" : "sent"; },
+  });
+  assert.equal(both.fcmEnabled, true);
+  await both.listCleared(dana.listId, dana.user);
+  assert.deepEqual(fcmSent.map((f) => f.token).sort(), ["tok-kobi-dead-0000000002", "tok-kobi-phone-0000000001"]);
+  assert.equal(fcmSent[0].payload.listId, dana.listId);
+  assert(webSent.includes("https://push.example.com/kobi-web") && !webSent.some((e) => e.startsWith("fcm:")));
+  assert.deepEqual((await store.pushSubscriptionsFor([kobi.user.userId])).map((s) => s.endpoint).sort(),
+    ["fcm:tok-kobi-phone-0000000001", "https://push.example.com/kobi-web"], "dead FCM token pruned");
+
+  // FCM only (no VAPID): browsers are skipped, not sent to; their subscriptions are kept.
+  webSent.length = 0;
+  fcmSent.length = 0;
+  const fcmOnly = createNotifier({ vapid: null, sendFcm: async (token) => { fcmSent.push({ token }); return "sent"; },
+    send: () => { throw new Error("must not web-push"); } });
+  assert.equal(fcmOnly.enabled, true);
+  assert.equal(fcmOnly.webEnabled, false);
+  await fcmOnly.listCleared(dana.listId, dana.user);
+  assert.deepEqual(fcmSent.map((f) => f.token), ["tok-kobi-phone-0000000001"]);
+  assert.equal((await store.pushSubscriptionsFor([kobi.user.userId])).length, 2);
+
   // Without VAPID keys nothing is sent and nothing throws.
   const off = createNotifier({ vapid: null, send: () => { throw new Error("must not send"); } });
   assert.equal(off.enabled, false);

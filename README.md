@@ -205,6 +205,8 @@ Every `/api/admin/*` route except `check`, `login` and `claim-owner` is behind `
 
 The Profile switch subscribes the browser (`POST /api/push/subscribe`, `/unsubscribe`, `GET /api/push/key`). When someone adds or buys items, clears a list, joins, or shares a list, `server/notify.js` pushes to the *other* members. A burst by one person on one list is batched into one notification after 8 s of quiet (30 s at most): "דנה הוסיף/ה 5 פריטים: …", or "סיים/ה את הקניות 🎉" when the last item is bought. `sw.js` shows it, even with the app closed (nothing while an app page is visible), and tapping it opens that list. Subscriptions the push service reports gone (404/410) are deleted. On iPhone, push needs the app added to the home screen (iOS 16.4+).
 
+**Android app:** a WebView has no Web Push, so the app uses Firebase Cloud Messaging through `@capacitor/push-notifications`. The Profile switch asks for Android 13+'s notification permission, registers an FCM token and sends it as `POST /api/push/subscribe { fcmToken }` (stored as endpoint `fcm:<token>`); the server sends it through the FCM HTTP v1 API, and tapping the notification opens the list. This needs two things, both from one Firebase project: `android/app/google-services.json` in the APK build, and `FCM_SERVICE_ACCOUNT` on Render (see below). Without the JSON, `scripts/build-web.js` builds the app with push off (`NATIVE_PUSH: false`), because the plugin crashes the app when Firebase isn't configured.
+
 ### Voice input
 
 This uses the browser's `SpeechRecognition` in `he-IL`. The mic button only appears where it's supported: Chrome, Edge, Android and Safari 14.5+, but not Firefox. The parser:
@@ -252,6 +254,7 @@ Users on the old version (cache `shopping-list-v2`) have no banner code yet, so 
    | `GEMINI_MODEL` | optional, defaults to `gemini-2.5-flash` |
    | `GOOGLE_CLIENT_ID` | OAuth client id (type *Web application*) from [Google Cloud Console](https://console.cloud.google.com/apis/credentials); enables *Sign in with Google*. Add `https://eliya697.github.io` and `http://localhost:5173` as Authorized JavaScript origins |
    | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | from `npx web-push generate-vapid-keys`; enable push notifications. Generate once and keep them: new keys drop every existing subscription |
+   | `FCM_SERVICE_ACCOUNT` | push in the Android app: the Firebase project's service-account key (Firebase console → Project settings → Service accounts → *Generate new private key*), the whole JSON or its base64 |
 
    `PORT` is set by Render automatically.
 
@@ -303,6 +306,7 @@ In Android Studio, press ▶ to run on a device or emulator, or use **Build → 
 - **Keyboard:** `adjustResize`, so the add bar and chat input stay above the keyboard.
 - **Back button:** closes the open sheet, then returns to the Lists tab, then exits.
 - **Icons:** the generated project uses Capacitor's default launcher icon. Replace it with `npx @capacitor/assets generate` (from a 1024×1024 `assets/icon.png`) or Android Studio's *Image Asset* tool.
+- **Push notifications:** in the Firebase console, add an Android app with package `io.github.eliya697.shopping`, download `google-services.json` into `android/app/` (gitignored, so it stays on your machine; the build needs it), then `npm run cap:sync`; the build prints whether push is on. Set `FCM_SERVICE_ACCOUNT` on Render from the same project.
 - **Voice input** is hidden in the Android app: Android's WebView has no Web Speech API. A native speech-recognition plugin would be needed to bring it back.
 
 ## Local development

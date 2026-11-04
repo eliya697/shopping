@@ -33,13 +33,14 @@ function logEnvDiagnostics() {
       : "MISSING — using a local SQLite file" + (env.RENDER ? " (DATA WILL BE LOST on Render)" : "")}`,
     `TURSO_AUTH_TOKEN: ${secret("TURSO_AUTH_TOKEN")}`,
     `GOOGLE_CLIENT_ID: ${env.GOOGLE_CLIENT_ID ? "set" : "MISSING — Sign in with Google disabled"}`,
-    `VAPID keys: ${env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? "set" : "MISSING — push notifications disabled"}`,
+    `VAPID keys: ${env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? "set" : "MISSING — web push notifications disabled"}`,
+    `FCM_SERVICE_ACCOUNT: ${env.FCM_SERVICE_ACCOUNT ? "set" : "MISSING — no push notifications in the Android app"}`,
     `GEMINI_API_KEY: ${env.GEMINI_API_KEY ? `set (${env.GEMINI_API_KEY.length} chars${/^\s|\s$|^["']/.test(env.GEMINI_API_KEY) ? ", has spaces/quotes around it — they are stripped" : ""})` : "MISSING — AI assistant disabled"}${env.GEMINI_MODEL ? `, model ${env.GEMINI_MODEL}` : ""}`,
     ...adminRouter.describeAdminConfig().lines,
   ];
   // Near-misses like "ADMIN_SECRET_KEY " or "admin_secret_key" are the usual reason a key "isn't set".
-  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT"]);
-  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google|vapid/i.test(k) && !expected.has(k));
+  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "FCM_SERVICE_ACCOUNT"]);
+  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google|vapid|fcm|firebase/i.test(k) && !expected.has(k));
   if (lookalikes.length) lines.push(`similar variable names present: ${lookalikes.map((k) => JSON.stringify(k)).join(", ")}`);
   lines.forEach((l) => console.log(`[env] ${l}`));
 }
@@ -168,14 +169,22 @@ server.listen(PORT, () => {
 store.init(); // connects + migrates in the background, retrying until the database answers
 aiRouter.checkGemini(); // logs whether the Gemini key works and which model will be used
 
-function shutdown() {
-  notifier.flushAll().catch(() => {}); // best effort: batched notifications still waiting
+/*
+ * Render stops (or spins down) the instance with SIGTERM. Notifications still in their
+ * batching window (notify.js, ~8 s) are sent now, before the database closes; only a
+ * hard crash loses them.
+ */
+let shuttingDown = false;
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  setTimeout(() => process.exit(0), 10000).unref();
   io.close();
-  server.close(() => {
-    store.close();
-    process.exit(0);
-  });
-  setTimeout(() => process.exit(0), 5000).unref();
+  const closed = new Promise((resolve) => server.close(resolve));
+  await notifier.flushAll().catch(() => {});
+  await closed;
+  store.close();
+  process.exit(0);
 }
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);

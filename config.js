@@ -10,6 +10,10 @@
  *
  * GOOGLE_CLIENT_ID: optional. Leave empty to take it from the server (GOOGLE_CLIENT_ID
  * in Render's environment), so it only has to be set in one place.
+ *
+ * NATIVE_PUSH: Android app only, never edit by hand. scripts/build-web.js turns it on in
+ * the bundled copy when android/app/google-services.json (Firebase) exists, because
+ * the push plugin crashes an APK built without it.
  */
 (function () {
   // The Android app (Capacitor) serves these files from https://localhost too, so it
@@ -23,5 +27,6 @@
     PUBLIC_URL: "https://eliya697.github.io/shopping/",
     GOOGLE_CLIENT_ID: "",
     APP_VERSION: "3.0",
+    NATIVE_PUSH: false,
   };
 })();

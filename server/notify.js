@@ -21,6 +21,12 @@
  *
  * Needs VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY (generate: npx web-push generate-vapid-keys).
  * Without them push is off; the socket notices still work.
+ *
+ * The Android app (a WebView, no Web Push) registers a Firebase Cloud Messaging token
+ * instead: POST /api/push/subscribe { fcmToken }. It is stored as the endpoint "fcm:<token>"
+ * and sent through the FCM HTTP v1 API. Needs FCM_SERVICE_ACCOUNT: the Firebase project's
+ * service-account key (Project settings -> Service accounts -> Generate new private key),
+ * the whole JSON or its base64. GET /api/push/key answers { publicKey, fcm }.
  */
 
 const express = require("express");
@@ -45,6 +51,63 @@ function loadVapid(env = process.env) {
     return null;
   }
   return { publicKey };
+}
+
+const FCM_PREFIX = "fcm:";
+const FCM_SCOPE = "https://www.googleapis.com/auth/firebase.messaging";
+
+/* The Firebase service account from FCM_SERVICE_ACCOUNT (JSON or base64 of it), or null. */
+function loadFcm(env = process.env) {
+  const raw = (env.FCM_SERVICE_ACCOUNT || "").trim();
+  if (!raw) return null;
+  let creds;
+  try {
+    creds = JSON.parse(raw.startsWith("{") ? raw : Buffer.from(raw, "base64").toString("utf8"));
+  } catch (err) {
+    console.error("[push] FCM_SERVICE_ACCOUNT is not valid JSON (or base64 of it)");
+    return null;
+  }
+  if (!creds.project_id || !creds.client_email || !creds.private_key) {
+    console.error("[push] FCM_SERVICE_ACCOUNT lacks project_id / client_email / private_key");
+    return null;
+  }
+  const { JWT } = require("google-auth-library");
+  const jwt = new JWT({ email: creds.client_email, key: creds.private_key, scopes: [FCM_SCOPE] });
+  return { projectId: creds.project_id, accessToken: async () => (await jwt.getAccessToken()).token };
+}
+
+/* Sends one payload to one Android app (FCM HTTP v1). Resolves "gone" when the token is dead. */
+async function fcmSend(fcm, token, payload, { TTL, topic } = {}) {
+  const data = {};
+  for (const k of ["listId", "url", "tag"]) if (payload[k]) data[k] = String(payload[k]);
+  const message = {
+    token,
+    notification: { title: payload.title, body: payload.body },
+    data,
+    android: {
+      priority: "high",
+      ttl: `${TTL || TTL_SECONDS}s`,
+      ...(topic ? { collapse_key: topic } : {}),
+      notification: { channel_id: "lists", tag: payload.tag || undefined, icon: "ic_stat_notify" },
+    },
+  };
+  try {
+    const res = await fetch(`https://fcm.googleapis.com/v1/projects/${encodeURIComponent(fcm.projectId)}/messages:send`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${await fcm.accessToken()}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ message }),
+    });
+    if (res.ok) return "sent";
+    const body = await res.json().catch(() => ({}));
+    const error = body.error || {};
+    const code = ((error.details || []).find((d) => d.errorCode) || {}).errorCode || error.status;
+    if (res.status === 404 || code === "UNREGISTERED") return "gone";
+    console.warn(`[push] FCM send failed (${res.status} ${code || ""}): ${error.message || ""}`);
+    return "failed";
+  } catch (err) {
+    console.warn(`[push] FCM send failed: ${err.message}`);
+    return "failed";
+  }
 }
 
 /* Sends one payload to one subscription. Resolves "gone" when the browser dropped it. */
@@ -79,8 +142,15 @@ function describeBatch(who, { added, bought, finished }) {
 }
 
 /* io: the Socket.io server, for live "list:activity" notices ("user:<id>" rooms, see sockets.js). */
-function createNotifier({ send = webPushSend, vapid = loadVapid(), io = null, batchMs = BATCH_MS, maxWaitMs = MAX_WAIT_MS } = {}) {
-  const enabled = !!vapid;
+/* sendFcm(token, payload, options): injectable like `send`, for tests. */
+function createNotifier({
+  send = webPushSend, vapid = loadVapid(), fcm = loadFcm(), sendFcm = null,
+  io = null, batchMs = BATCH_MS, maxWaitMs = MAX_WAIT_MS,
+} = {}) {
+  const webEnabled = !!vapid;
+  const fcmEnabled = !!(fcm || sendFcm);
+  const toFcm = sendFcm || ((token, payload, options) => fcmSend(fcm, token, payload, options));
+  const enabled = webEnabled || fcmEnabled;
   const active = enabled || !!io; // anything to deliver to at all
   const batches = new Map(); // `${listId}|${actorId}` -> { listId, actor, added:Set, bought:Set, timer, deadline }
 
@@ -90,7 +160,11 @@ function createNotifier({ send = webPushSend, vapid = loadVapid(), io = null, ba
     const subs = await store.pushSubscriptionsFor(userIds);
     const options = { TTL: TTL_SECONDS, urgency: "normal", topic: payload.listId ? topicFor(payload.listId) : undefined };
     const results = await Promise.all(subs.map(async (sub) => {
-      const outcome = await send({ endpoint: sub.endpoint, keys: sub.keys }, payload, options);
+      const isFcm = sub.endpoint.startsWith(FCM_PREFIX);
+      if (isFcm ? !fcmEnabled : !webEnabled) return "skipped"; // its keys aren't configured (anymore)
+      const outcome = isFcm
+        ? await toFcm(sub.endpoint.slice(FCM_PREFIX.length), payload, options)
+        : await send({ endpoint: sub.endpoint, keys: sub.keys }, payload, options);
       if (outcome === "gone") await store.deletePushSubscription(sub.endpoint).catch(() => {});
       return outcome;
     }));
@@ -149,6 +223,8 @@ function createNotifier({ send = webPushSend, vapid = loadVapid(), io = null, ba
 
   return {
     enabled,
+    webEnabled,
+    fcmEnabled,
     publicKey: vapid ? vapid.publicKey : null,
     itemAdded: (listId, actor, itemId) => queue(listId, actor, "add", itemId),
     itemToggled: (listId, actor, itemId, isCompleted) => queue(listId, actor, isCompleted ? "bought" : "unbought", itemId),
@@ -175,6 +251,7 @@ function createNotifier({ send = webPushSend, vapid = loadVapid(), io = null, ba
 
 const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
 const B64URL = /^[A-Za-z0-9_-]+=*$/;
+const FCM_TOKEN = /^[A-Za-z0-9_:.-]{20,900}$/;
 
 function pushRouter(notifier) {
   const router = express.Router();
@@ -183,7 +260,7 @@ function pushRouter(notifier) {
     next();
   });
 
-  router.get("/key", (_req, res) => res.json({ publicKey: notifier.publicKey }));
+  router.get("/key", (_req, res) => res.json({ publicKey: notifier.publicKey, fcm: notifier.fcmEnabled }));
 
   router.use((_req, res, next) => {
     if (store.isReady()) return next();
@@ -197,9 +274,17 @@ function pushRouter(notifier) {
   }
 
   router.post("/subscribe", async (req, res) => {
-    if (!notifier.enabled) return res.status(501).json({ error: "push is not configured", code: "PUSH_DISABLED" });
+    const fcmToken = req.body && req.body.fcmToken;
+    if (fcmToken !== undefined ? !notifier.fcmEnabled : !notifier.webEnabled) {
+      return res.status(501).json({ error: "push is not configured", code: "PUSH_DISABLED" });
+    }
     const user = await signedIn(req, res);
     if (!user) return;
+    if (fcmToken !== undefined) {
+      if (typeof fcmToken !== "string" || !FCM_TOKEN.test(fcmToken)) return res.status(400).json({ error: "invalid token" });
+      await store.savePushSubscription(user.userId, { endpoint: FCM_PREFIX + fcmToken, p256dh: "", auth: "" });
+      return res.json({ ok: true });
+    }
     const sub = req.body && req.body.subscription;
     const endpoint = sub && typeof sub.endpoint === "string" ? sub.endpoint : "";
     const keys = (sub && sub.keys) || {};
@@ -224,4 +309,4 @@ function pushRouter(notifier) {
   return router;
 }
 
-module.exports = { createNotifier, pushRouter, describeBatch, loadVapid };
+module.exports = { createNotifier, pushRouter, describeBatch, loadVapid, loadFcm };

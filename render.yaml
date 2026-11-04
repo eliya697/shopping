@@ -29,6 +29,9 @@ services:
         sync: false
       - key: VAPID_PRIVATE_KEY
         sync: false
+      # Push in the Android app (Firebase Cloud Messaging): the service-account key JSON (or its base64).
+      - key: FCM_SERVICE_ACCOUNT
+        sync: false
       # AI assistant tab (Google Gemini). Optional: without it the tab says it's not configured.
       - key: GEMINI_API_KEY
         sync: false

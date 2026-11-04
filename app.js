@@ -14,6 +14,7 @@
     welcomeSeen: "shoppingList.welcomeSeen.v1",
     viewMode: "shoppingList.viewMode.v2", // v2: aisle routing is the default
     notify: "shoppingList.notify.v1",
+    notifyNudged: "shoppingList.notifyNudged.v1", // offered the notifications switch once
     storeOrder: "shoppingList.storeOrder.v1",
     learnedCategories: "shoppingList.learnedCategories.v1",
     pendingJoin: "shoppingList.pendingJoin.v1",
@@ -364,40 +365,71 @@
 
   /* ---------- Notifications ----------
    * In-app: a glass toast when someone else changes a shared list (socket events).
-   * App in the background or closed: Web Push. The server sends to this browser's
-   * push subscription when another member adds, buys, clears or joins
-   * (server/notify.js) and sw.js shows it — even with every tab closed.
+   * App in the background or closed: the server pushes to this device when another
+   * member adds, buys, clears or joins (server/notify.js), even with the app closed.
+   *   Browser / PWA: Web Push to this browser's subscription; sw.js shows it.
+   *   Android app:   a WebView has no Web Push, so it registers with Firebase Cloud
+   *                  Messaging (@capacitor/push-notifications) and Android shows it.
+   *                  Only when the APK was built with google-services.json
+   *                  (APP_CONFIG.NATIVE_PUSH, set by scripts/build-web.js): without
+   *                  Firebase the plugin's register() crashes the app.
    * If the server has no push keys, a hidden-but-open tab still shows a system
    * notification itself, as before.
    */
-  const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && !Native.isApp;
+  const NativePush = Native.isApp && window.APP_CONFIG && window.APP_CONFIG.NATIVE_PUSH ? Native.plugin("PushNotifications") : null;
+  const webPushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window && !Native.isApp;
+  const pushSupported = webPushSupported || !!NativePush;
+  const NATIVE_CHANNEL = "lists"; // Android notification channel; server/notify.js sends to it
   const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   let notifyEnabled = readJSON(STORAGE_KEYS.notify, false) === true;
-  let pushKey; // the server's VAPID key: undefined = not asked yet, null = push is off on the server
-  let pushSyncedFor = null; // userId whose server-side subscription is known to be this browser's
+  let pushKey; // the server's VAPID key: undefined = not asked yet, null = Web Push is off on the server
+  let pushFcm = false; // the server can also push to the Android app (FCM)
+  let pushSyncedFor = null; // userId whose server-side subscription is known to be this device's
+  let nativePermission = "default"; // the Android app's notification permission, mirrored from the plugin
+  let nativeToken = null; // this phone's FCM token, once registered
+  let pendingOpenList = null; // a tapped notification (or ?list=ID) opened the app on that list
+
+  /* "granted" | "denied" | "default", like Notification.permission. */
+  function pushPermission() {
+    if (NativePush) return nativePermission;
+    return webPushSupported ? Notification.permission : "default";
+  }
+  const fromNativePermission = (p) => (p && p.receive === "granted" ? "granted" : p && p.receive === "denied" ? "denied" : "default");
+  async function requestPushPermission() {
+    if (NativePush) {
+      try { nativePermission = fromNativePermission(await NativePush.requestPermissions()); } catch (e) {}
+      return;
+    }
+    try { await Notification.requestPermission(); } catch (e) {}
+  }
 
   function notificationsOn() {
-    return pushSupported && notifyEnabled && Notification.permission === "granted";
+    return pushSupported && notifyEnabled && pushPermission() === "granted";
   }
 
   function renderNotifySetting() {
     // iPhone Safari offers push only to an app added to the home screen (iOS 16.4+).
     const needsHomeScreen = !pushSupported && isIOS && !Native.isApp
       && !(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) && navigator.standalone !== true;
+    const permission = pushPermission();
+    const serverOff = NativePush ? pushKey !== undefined && !pushFcm : pushKey === null;
     $.notifySwitch.checked = notificationsOn();
-    $.notifySwitch.disabled = !pushSupported || Notification.permission === "denied";
+    $.notifySwitch.disabled = !pushSupported || permission === "denied";
     $.notifySub.textContent = needsHomeScreen ? "ב-iPhone: הוסיפו את האפליקציה למסך הבית (שיתוף ← הוספה למסך הבית) כדי לקבל התראות"
       : !pushSupported ? "לא נתמך במכשיר הזה — ההתראות יופיעו בתוך האפליקציה"
-      : Notification.permission === "denied" ? "ההתראות חסומות. אפשרו אותן בהגדרות הדפדפן"
+      : permission === "denied" ? (NativePush ? "ההתראות חסומות. אפשרו אותן בהגדרות הטלפון ← אפליקציות ← רשימת קניות" : "ההתראות חסומות. אפשרו אותן בהגדרות הדפדפן")
       : !account ? "התחברו לחשבון כדי לקבל התראות מרשימות משותפות"
-      : pushKey === null && notificationsOn() ? "פעיל כשהאפליקציה פתוחה ברקע"
+      : serverOff && notificationsOn() ? "פעיל כשהאפליקציה פתוחה ברקע"
       : "כשמישהו מוסיף, קונה או מצטרף לרשימה משותפת — גם כשהאפליקציה סגורה";
   }
 
   async function getPushKey() {
     if (pushKey !== undefined) return pushKey;
     const res = await backendFetch("/api/push/key", {}, () => {});
-    if (res.ok) pushKey = res.body.publicKey || null;
+    if (res.ok) {
+      pushKey = res.body.publicKey || null;
+      pushFcm = res.body.fcm === true;
+    }
     return res.ok ? pushKey : undefined;
   }
 
@@ -417,52 +449,83 @@
     return Promise.race([navigator.serviceWorker.ready, sleep(10000).then(() => null)]);
   }
 
+  /* Android app: this phone's FCM token (register() answers through the "registration" event). */
+  const nativeTokenWaiters = [];
+  function nativeRegister() {
+    const token = new Promise((resolve, reject) => {
+      nativeTokenWaiters.push({ resolve, reject });
+      setTimeout(() => reject(new Error("FCM registration timed out")), 15000);
+    });
+    Promise.resolve(NativePush.register()).catch((e) => nativeTokenWaiters.splice(0).forEach((w) => w.reject(e)));
+    return token;
+  }
+
   /*
-   * Makes sure this browser has a push subscription for the server's key and that the
-   * server has it under the signed-in account. Idempotent: run on every new session.
-   * Returns true when push is set up, false when it can't be (no key, no worker…).
+   * Makes sure this device has a push subscription (browser) or FCM token (Android app)
+   * and that the server has it under the signed-in account. Idempotent: run on every
+   * new session. Returns true when push is set up, false when it can't be (no key, no worker…).
    */
   async function subscribePush() {
     if (!account) return false;
     const key = await getPushKey();
-    if (!key) return false;
-    const reg = await swRegistration();
-    if (!reg) return false;
-    let sub = await reg.pushManager.getSubscription();
-    // A subscription made for another server key can't receive our pushes.
-    if (sub && !sameKey(sub.options && sub.options.applicationServerKey, key)) {
-      await sub.unsubscribe().catch(() => {});
-      sub = null;
+    let body;
+    if (NativePush) {
+      if (!pushFcm) return false;
+      nativeToken = await nativeRegister();
+      body = { fcmToken: nativeToken };
+    } else {
+      if (!key) return false;
+      const reg = await swRegistration();
+      if (!reg) return false;
+      let sub = await reg.pushManager.getSubscription();
+      // A subscription made for another server key can't receive our pushes.
+      if (sub && !sameKey(sub.options && sub.options.applicationServerKey, key)) {
+        await sub.unsubscribe().catch(() => {});
+        sub = null;
+      }
+      if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(key) });
+      body = { subscription: sub.toJSON() };
     }
-    if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(key) });
     const res = await backendFetch("/api/push/subscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + account.token },
-      body: JSON.stringify({ subscription: sub.toJSON() }),
+      body: JSON.stringify(body),
     }, () => {});
     if (res.ok) pushSyncedFor = account.userId;
     return res.ok;
   }
 
-  /* Stop push for this browser; with a token the server forgets the subscription too. */
+  /* Stop push for this device; with a token the server forgets the subscription too. */
   async function unsubscribePush(token) {
     pushSyncedFor = null;
     if (!pushSupported) return;
-    const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
-    const sub = reg && (await reg.pushManager.getSubscription().catch(() => null));
-    if (!sub) return;
-    if (token && BACKEND_URL) {
+    let sub = null;
+    let endpoint = null;
+    if (NativePush) {
+      endpoint = nativeToken && "fcm:" + nativeToken;
+    } else {
+      const reg = await navigator.serviceWorker.getRegistration().catch(() => null);
+      sub = reg && (await reg.pushManager.getSubscription().catch(() => null));
+      endpoint = sub && sub.endpoint;
+    }
+    if (endpoint && token && BACKEND_URL) {
       fetch(BACKEND_URL + "/api/push/unsubscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: "Bearer " + token },
-        body: JSON.stringify({ endpoint: sub.endpoint }),
+        body: JSON.stringify({ endpoint }),
         keepalive: true,
       }).catch(() => {});
     }
-    await sub.unsubscribe().catch(() => {});
+    if (NativePush) {
+      // Deleting the token also stops it if the request above never arrives: FCM then reports it gone and the server prunes it.
+      nativeToken = null;
+      await Promise.resolve(NativePush.unregister()).catch(() => {});
+    } else if (sub) {
+      await sub.unsubscribe().catch(() => {});
+    }
   }
 
-  /* After every (re)connect: keep the server's copy of this browser's subscription current. */
+  /* After every (re)connect: keep the server's copy of this device's subscription current. */
   function syncPushSubscription() {
     if (!account || !notificationsOn() || pushSyncedFor === account.userId) return;
     subscribePush().catch((e) => console.warn("[push] resubscribe failed", e)).finally(renderNotifySetting);
@@ -484,10 +547,8 @@
         await unsubscribePush(account && account.token);
         return;
       }
-      if (Notification.permission !== "granted") {
-        try { await Notification.requestPermission(); } catch (e) {}
-      }
-      if (Notification.permission !== "granted") {
+      if (pushPermission() !== "granted") await requestPushPermission();
+      if (pushPermission() !== "granted") {
         notifyEnabled = false;
         showToast("לא התקבלה הרשאה להתראות", 3000);
         return;
@@ -498,9 +559,10 @@
       } catch (e) {
         console.warn("[push] subscribe failed", e);
       }
-      // No push on the server (no VAPID keys): still useful while the app is open in the background.
-      notifyEnabled = pushed || pushKey === null;
+      // No Web Push on the server (no VAPID keys): still useful while the tab is open in the background.
+      notifyEnabled = pushed || (!NativePush && pushKey === null);
       if (notifyEnabled) toast({ text: pushed ? "התראות הופעלו — גם כשהאפליקציה סגורה" : "התראות הופעלו", icon: "🔔" });
+      else if (NativePush && pushKey !== undefined && !pushFcm) showToast("התראות עדיין לא זמינות באפליקציה הזו", 3500);
       else showToast("לא הצלחנו להפעיל התראות. בדקו את החיבור ונסו שוב.", 3500);
     } finally {
       writeJSON(STORAGE_KEYS.notify, notifyEnabled);
@@ -510,12 +572,36 @@
   }
   $.notifySwitch.addEventListener("change", () => setNotifications($.notifySwitch.checked));
 
-  if (pushSupported) {
+  /* A list just became shared: offer the switch (otherwise only in Profile) once per device. */
+  function suggestNotifications(delayMs = 0) {
+    if (!pushSupported || !account || notifyEnabled || pushPermission() !== "default" || readJSON(STORAGE_KEYS.notifyNudged, false)) return;
+    writeJSON(STORAGE_KEYS.notifyNudged, true);
+    setTimeout(() => toast({
+      key: "notify-nudge",
+      text: "לקבל התראה כשמישהו מוסיף או קונה ברשימה?",
+      icon: "🔔",
+      ms: 10000,
+      action: { label: "הפעלה", fn: () => setNotifications(true) },
+    }), delayMs);
+  }
+
+  /* A tapped notification names a list: open it now, or once this account's lists have arrived. */
+  function openListFromNotification(listId) {
+    if (!listId) return;
+    if (account && lists.some((l) => l.listId === listId)) {
+      pendingOpenList = null;
+      switchList(listId);
+      openShop();
+    } else {
+      pendingOpenList = listId;
+    }
+  }
+
+  if (webPushSupported) {
     navigator.serviceWorker.addEventListener("message", (event) => {
       const msg = event.data || {};
-      if (msg.action === "OPEN_LIST" && account && lists.some((l) => l.listId === msg.listId)) {
-        switchList(msg.listId);
-        openShop();
+      if (msg.action === "OPEN_LIST") {
+        openListFromNotification(msg.listId);
       } else if (msg.action === "PUSH_RESUBSCRIBE") {
         pushSyncedFor = null;
         syncPushSubscription();
@@ -523,10 +609,35 @@
     });
   }
 
+  if (NativePush) {
+    NativePush.addListener("registration", ({ value }) => nativeTokenWaiters.splice(0).forEach((w) => w.resolve(value)));
+    NativePush.addListener("registrationError", ({ error }) => nativeTokenWaiters.splice(0).forEach((w) => w.reject(new Error(error))));
+    // Tapped a notification (also when that launched the app: the plugin holds the event until someone listens).
+    NativePush.addListener("pushNotificationActionPerformed", ({ notification } = {}) => {
+      openListFromNotification(notification && notification.data && notification.data.listId);
+    });
+    // In the foreground the plugin shows nothing (no presentationOptions): the socket toast covers it.
+    Promise.resolve(NativePush.createChannel({
+      id: NATIVE_CHANNEL,
+      name: "עדכונים ברשימות",
+      description: "כשמישהו מוסיף, קונה או מצטרף לרשימה משותפת",
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+    })).catch(() => {});
+    Promise.resolve(NativePush.checkPermissions())
+      .then((p) => { nativePermission = fromNativePermission(p); })
+      .catch(() => {})
+      .finally(() => {
+        renderNotifySetting();
+        syncPushSubscription();
+      });
+  }
+
   /* Someone else changed the list: toast now; a system notification only when push can't do it. */
   function notifyActivity(text, icon = "🛒") {
     toast({ key: "remote:" + text, text, icon, ms: 4000, remote: true });
-    if (!document.hidden || !notificationsOn() || pushSyncedFor) return;
+    if (!webPushSupported || !document.hidden || !notificationsOn() || pushSyncedFor) return;
     navigator.serviceWorker.ready
       .then((reg) => reg.showNotification(activeListName(), {
         body: text,
@@ -2373,6 +2484,7 @@
     return fromUrl ? fromUrl[1] : text;
   }
 
+  /* Resolves true when joined, false on a real refusal, "retry" when the connection or server failed. */
   async function joinByCode(code) {
     const clean = extractInviteCode(code);
     if (!clean) {
@@ -2384,13 +2496,14 @@
       if (res.error === "invalid code") showToast("קוד ההזמנה לא תקין או שפג תוקפו", 3000);
       else if (res.error === "too many attempts, try again later") showToast("יותר מדי ניסיונות, נסו שוב מאוחר יותר", 3000);
       else needsConnection(res);
-      return false;
+      return res.retryable || res.error === "offline" || res.error === "timeout" ? "retry" : false;
     }
     closeSheet($.listsOverlay);
     $.joinCodeInput.value = "";
     switchList(res.listId);
     showToast(res.already ? "כבר חברים ברשימה הזו" : `הצטרפת לרשימה "${activeListName()}" 🎉`, 3000);
     suggestRename();
+    suggestNotifications(1200);
     return true;
   }
 
@@ -2636,7 +2749,6 @@
 
   /* ---------- Links: invites (?join=CODE) and device pairing (?pair=123456) ---------- */
   let pendingPair = null;
-  let pendingOpenList = null; // ?list=ID: a tapped notification opened the app on that list
 
   function takeLinkParamsFromUrl() {
     const params = new URLSearchParams(location.search);
@@ -2652,11 +2764,17 @@
     if (list) pendingOpenList = list;
   }
 
+  /* The invite code stays saved until the server answers: a timeout on a cold start retries on the next connect. */
+  let pendingJoinBusy = false;
   async function processPendingJoin() {
     const code = readJSON(STORAGE_KEYS.pendingJoin, null);
-    if (!code || !sync || syncStatus !== "online") return;
-    removeKey(STORAGE_KEYS.pendingJoin);
-    await joinByCode(code);
+    if (!code || !sync || syncStatus !== "online" || pendingJoinBusy) return;
+    pendingJoinBusy = true;
+    try {
+      if ((await joinByCode(code)) !== "retry") removeKey(STORAGE_KEYS.pendingJoin);
+    } finally {
+      pendingJoinBusy = false;
+    }
   }
 
   /*
@@ -2721,6 +2839,9 @@
     client.on("session", ({ user, lists: serverLists }) => {
       applyUser(user);
       applyLists(serverLists);
+      // A tapped notification for a list this device didn't know yet (e.g. just shared): one try, now.
+      if (pendingOpenList && lists.some((l) => l.listId === pendingOpenList)) openListFromNotification(pendingOpenList);
+      pendingOpenList = null;
       syncPushSubscription();
     });
 
@@ -2770,6 +2891,7 @@
 
     client.on("list:member_joined", ({ listId, user }) => {
       if (listId === activeListId && user.userId !== account.userId) showToast(`${user.username} הצטרפ/ה לרשימה 👋`, 3000);
+      if (user.userId !== account.userId) suggestNotifications(1500);
     });
 
     client.on("item:added", forActive(({ listId, item }) => {
@@ -3651,8 +3773,7 @@
     // Back in the supermarket after the phone killed the app: reopen the list, not the dashboard.
     const lastView = readJSON(STORAGE_KEYS.lastView, null);
     if (account && pendingOpenList && lists.some((l) => l.listId === pendingOpenList)) {
-      switchList(pendingOpenList);
-      openShop();
+      openListFromNotification(pendingOpenList);
     } else if (lastView && lastView.view === "lists" && Date.now() - lastView.at < LAST_VIEW_TTL_MS && !hasInvite && !pendingPair) openShop();
     else renderHome();
 

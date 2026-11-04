@@ -5,3 +5,7 @@ server/data/
 *.db-shm
 .env
 www/
+
+# Local-only: promo video work, and the Android Firebase config (kept out of the public repo)
+promo/
+android/app/google-services.json

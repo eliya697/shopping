@@ -56,6 +56,17 @@ const stripped = fs.readFileSync(outHtml, "utf8").replace(/<meta http-equiv="Con
 if (/Content-Security-Policy/.test(stripped.replace(/<!--[\s\S]*?-->/g, ""))) throw new Error("build-web: could not strip the CSP");
 fs.writeFileSync(outHtml, stripped);
 
+// Push notifications in the app go through Firebase Cloud Messaging, which needs the
+// project's google-services.json at build time; without it the push plugin crashes the
+// app, so the bundled config only turns native push on when the file is there.
+const firebase = fs.existsSync(path.join(ROOT, "android", "app", "google-services.json"));
+const outConfig = path.join(OUT, "config.js");
+const config = fs.readFileSync(outConfig, "utf8");
+if (!/NATIVE_PUSH: false,/.test(config)) throw new Error("build-web: NATIVE_PUSH not found in config.js");
+fs.writeFileSync(outConfig, config.replace("NATIVE_PUSH: false,", `NATIVE_PUSH: ${firebase},`));
+console.log(firebase ? "build-web: push notifications on (google-services.json found)"
+  : "build-web: no android/app/google-services.json, so the APK is built without push notifications");
+
 // Every <script src> in index.html must be bundled, or the app breaks only on Android.
 const html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 const missing = [...html.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1]).filter((src) => !FILES.includes(src));
