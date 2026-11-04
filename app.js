@@ -80,7 +80,7 @@
   let sync = null;
   let syncStatus = "offline";
   let pendingCount = 0;
-  let activeTab = "home"; // "home" (dashboard) | "lists" (shopping view) | "ai" | "profile"
+  let activeTab = "home"; // "home" (dashboard) | "lists" (shopping view) | "ai" | "manage" (lists & management) | "profile"
   const flashIds = new Set(); // rows to highlight after a remote add
 
   /* ---------- Storage ---------- */
@@ -175,10 +175,14 @@
     "homeRingFill", "homeRingText", "homeRemaining", "homeProgressSub", "homePreview", "startShoppingBtn",
     "startShoppingText", "familyText", "memberStack", "homeInviteBtn", "homeMembersBtn", "chefPrompts",
     "homeChefBtn", "homeFridgeBtn", "homeListsSection", "homeLists", "homeTemplatesBtn", "homeOrderBtn",
-    "homeNewListBtn",
+    "homeNewListBtn", "familyBadge", "badgeStack", "familyBadgeText",
+    // phone quick actions
+    "fabBtn", "quickActionsOverlay", "closeQuickActionsBtn", "qaNewListBtn", "qaTemplatesBtn", "qaOrderBtn",
+    // lists & management tab
+    "manageLists", "manageNewListBtn", "manageInviteBtn", "manageInviteSub", "manageTemplatesBtn", "manageOrderBtn",
     // tabs & profile
     "bottomNav", "profileGuestSection", "profileSyncBtn", "profileAccountSection", "profileSyncSection",
-    "syncDetailText", "syncNowBtn", "profileListsBtn", "profileTemplatesBtn", "profileOrderBtn", "deviceSection",
+    "syncDetailText", "syncNowBtn", "deviceSection",
     "appVersion", "premiumSection", "premiumBtn", "notifySwitch", "notifySub", "themeSwitch",
     // roles
     "profileRoleBadge", "ownerToolsSection", "adminDashboardBtn", "ownerOverlay",
@@ -304,6 +308,7 @@
     ".btn", ".small-btn", ".row-btn", ".nav-btn", ".icon-btn", ".acc-row", ".chip", ".quick-chip",
     ".suggestion-chip", ".cat-option", ".shortcut", ".share-opt", ".add-btn", ".checked-toggle",
     ".list-switcher", ".confirm-cancel", ".confirm-ok", ".update-now-btn", ".field-btn", ".send-btn",
+    ".fab", ".family-badge",
   ].join(", ");
 
   // Shown the moment the finger lands (pointerdown), unlike :active, which the browser
@@ -818,6 +823,7 @@
     $.subtitle.textContent = totalCount === 0 ? "הרשימה ריקה" : `${remaining} מתוך ${totalCount} נותרו`;
     $.shopProgress.style.transform = `scaleX(${totalCount ? (totalCount - remaining) / totalCount : 0})`;
     if (activeTab === "home") renderHome();
+    if (activeTab === "manage") renderManage();
     if (activeTab === "ai") AIChat.refreshAddButtons();
     if (isOpen($.quickOverlay)) renderQuickList();
 
@@ -1731,6 +1737,7 @@
     $.menuShareBtn.classList.toggle("hidden", !BACKEND_URL);
     $.menuMembersBtn.classList.toggle("hidden", !account);
     if (activeTab === "home") renderHome();
+    if (activeTab === "manage") renderManage();
     if (!BACKEND_URL) return;
 
     renderProfile();
@@ -1939,7 +1946,7 @@
     $.profileGuestSection.classList.toggle("hidden", signedIn || !BACKEND_URL);
     // Google's script (~90 KB) loads only once a Google button is actually on screen.
     if (!signedIn && BACKEND_URL && activeTab === "profile") GoogleAuth.mount($.profileGuestSection);
-    [$.profileAccountSection, $.profileSyncSection, $.deviceSection, $.profileListsBtn].forEach((x) => {
+    [$.profileAccountSection, $.profileSyncSection, $.deviceSection].forEach((x) => {
       x.classList.toggle("hidden", !signedIn);
     });
     if (!signedIn) return;
@@ -1972,14 +1979,14 @@
   }
 
   /* ---------- Navigation ----------
-   * Home (dashboard), AI Chef and Profile sit on the floating dock. The shopping view
+   * Home (dashboard), AI Chef, Lists and Profile sit on the floating dock. The shopping view
    * is a full-screen mode entered from the dashboard: no dock, just the list and the
    * add bar. It gets its own history entry, so the phone's back gesture (and the
    * Android back button) returns to the dashboard instead of leaving the app.
    */
   const tabPanels = document.querySelectorAll(".tab-panel");
   const navButtons = Array.from($.bottomNav.querySelectorAll(".nav-btn"));
-  const tabOrder = ["home", "lists", "ai", "profile"];
+  const tabOrder = ["home", "lists", "ai", "manage", "profile"];
   const dockOrder = navButtons.map((b) => b.dataset.tab);
   const navIndicator = $.bottomNav.querySelector(".nav-indicator");
   const LAST_VIEW_TTL_MS = 30 * 60 * 1000;
@@ -2065,6 +2072,7 @@
     if (tab === "home") renderHome();
     if (tab === "lists") render();
     if (tab === "ai") AIChat.onShow();
+    if (tab === "manage") renderManage();
     if (tab === "profile") renderProfile();
 
     // A short, compositor-only entrance (opacity + transform). Web Animations: no forced
@@ -2162,22 +2170,15 @@
     }
     $.homePreview.classList.toggle("hidden", !open.length);
 
-    // Family sharing
+    // Family sharing: the full card on wider screens, a header badge on a phone
     const members = account && listInfo ? listInfo.members : [];
-    $.memberStack.innerHTML = "";
-    members.slice(0, 4).forEach((m) => {
-      const a = document.createElement("span");
-      a.className = "member-dot" + (m.userId === (account && account.userId) ? " me" : "");
-      a.textContent = initials(m.username);
-      a.title = m.username;
-      $.memberStack.appendChild(a);
-    });
-    if (members.length > 4) {
-      const more = document.createElement("span");
-      more.className = "member-dot more";
-      more.textContent = `+${members.length - 4}`;
-      $.memberStack.appendChild(more);
-    }
+    fillMemberStack($.memberStack, members, 4);
+    fillMemberStack($.badgeStack, members, 3);
+    const shared = members.length > 1;
+    $.familyBadge.classList.toggle("hidden", !BACKEND_URL);
+    $.familyBadge.classList.toggle("shared", shared);
+    $.familyBadgeText.textContent = shared ? sharingText() : "הזמנה";
+    $.familyBadge.setAttribute("aria-label", shared ? `משפחה ושיתוף: ${sharingText()}` : "הזמנת בני הבית לרשימה");
     $.familyText.textContent = !BACKEND_URL
       ? "שיתוף זמין כשהאפליקציה מחוברת לשרת"
       : !account
@@ -2192,36 +2193,91 @@
     const showLists = !!account && lists.length > 1;
     $.homeListsSection.classList.toggle("hidden", !showLists);
     $.homeNewListBtn.classList.toggle("hidden", !account);
-    if (showLists) {
-      $.homeLists.innerHTML = "";
-      lists.forEach((l) => {
-        const isActive = l.listId === activeListId;
-        const left = isActive ? remaining : l.remaining || 0;
-        const row = document.createElement("button");
-        row.className = "row row-btn" + (isActive ? " active" : "");
-        const icon = document.createElement("span");
-        icon.className = "row-icon";
-        icon.textContent = l.memberCount > 1 ? "👥" : "📋";
-        const main = document.createElement("div");
-        main.className = "row-main";
-        const title = document.createElement("div");
-        title.className = "row-title";
-        title.textContent = listDisplayName(isActive ? { ...l, name: (listInfo && listInfo.name) || l.name } : l);
-        const sub = document.createElement("div");
-        sub.className = "row-sub";
-        sub.textContent = left ? `${left} לקנייה` : "אין פריטים פתוחים";
-        main.append(title, sub);
-        const chev = document.createElement("span");
-        chev.className = "row-chev";
-        chev.textContent = "‹";
-        row.append(icon, main, chev);
-        row.addEventListener("click", () => {
-          switchList(l.listId);
-          openShop();
-        });
-        $.homeLists.appendChild(row);
-      });
+    if (showLists) fillListRows($.homeLists);
+  }
+
+  /* Up to `max` member initials (me in green), then "+N". */
+  function fillMemberStack(node, members, max) {
+    node.innerHTML = "";
+    members.slice(0, max).forEach((m) => {
+      const a = document.createElement("span");
+      a.className = "member-dot" + (m.userId === (account && account.userId) ? " me" : "");
+      a.textContent = initials(m.username);
+      a.title = m.username;
+      node.appendChild(a);
+    });
+    if (members.length > max) {
+      const more = document.createElement("span");
+      more.className = "member-dot more";
+      more.textContent = `+${members.length - max}`;
+      node.appendChild(more);
     }
+  }
+
+  /* One row per list; a tap makes it active and opens the shopping view. */
+  function fillListRows(container) {
+    const remaining = items.filter((i) => !i.bought).length;
+    container.innerHTML = "";
+    lists.forEach((l) => {
+      const isActive = l.listId === activeListId;
+      const left = isActive ? remaining : l.remaining || 0;
+      const row = document.createElement("button");
+      row.className = "row row-btn" + (isActive ? " active" : "");
+      const icon = document.createElement("span");
+      icon.className = "row-icon";
+      icon.textContent = l.memberCount > 1 ? "👥" : "📋";
+      const main = document.createElement("div");
+      main.className = "row-main";
+      const title = document.createElement("div");
+      title.className = "row-title";
+      title.textContent = listDisplayName(isActive ? { ...l, name: (listInfo && listInfo.name) || l.name } : l);
+      const sub = document.createElement("div");
+      sub.className = "row-sub";
+      sub.textContent = left ? `${left} לקנייה` : "אין פריטים פתוחים";
+      main.append(title, sub);
+      const chev = document.createElement("span");
+      chev.className = "row-chev";
+      chev.textContent = "‹";
+      row.append(icon, main, chev);
+      row.addEventListener("click", () => {
+        switchList(l.listId);
+        openShop();
+      });
+      container.appendChild(row);
+    });
+  }
+
+  /* ---------- Lists & management tab ---------- */
+  function renderManage() {
+    if (account && lists.length) {
+      fillListRows($.manageLists);
+    } else {
+      // Guest (or no lists synced yet): the one local list.
+      const remaining = items.filter((i) => !i.bought).length;
+      $.manageLists.innerHTML = "";
+      const row = document.createElement("button");
+      row.className = "row row-btn active";
+      row.innerHTML = '<span class="row-icon">📋</span><div class="row-main"><div class="row-title"></div><div class="row-sub"></div></div><span class="row-chev">‹</span>';
+      row.querySelector(".row-title").textContent = account ? activeListName() : "רשימת קניות";
+      row.querySelector(".row-sub").textContent = remaining ? `${remaining} לקנייה` : "אין פריטים פתוחים";
+      row.addEventListener("click", openShop);
+      $.manageLists.appendChild(row);
+    }
+    $.manageNewListBtn.classList.toggle("hidden", !BACKEND_URL);
+    $.manageInviteBtn.classList.toggle("hidden", !BACKEND_URL);
+    $.manageInviteSub.textContent = account && listInfo && listInfo.members.length > 1
+      ? sharingText()
+      : "קישור שמצרף את בני הבית מיד";
+  }
+
+  /* Several lists need an account (they live on the server). */
+  function openNewList() {
+    if (!account) {
+      openWelcome("כדי ליצור כמה רשימות או להצטרף לרשימה של מישהו אחר צריך חשבון (חינם, רק שם). הפריטים שכבר ברשימה יישמרו.");
+      return;
+    }
+    openListsSheet();
+    setTimeout(() => $.newListInput.focus(), 50);
   }
 
   CHEF_PROMPTS.forEach((prompt) => {
@@ -3402,10 +3458,30 @@
   $.homeFridgeBtn.addEventListener("click", () => openFridgeVision());
   $.homeTemplatesBtn.addEventListener("click", () => openTemplates());
   $.homeOrderBtn.addEventListener("click", () => openOrder());
-  $.homeNewListBtn.addEventListener("click", () => {
-    openListsSheet();
-    setTimeout(() => $.newListInput.focus(), 50);
+  $.homeNewListBtn.addEventListener("click", openNewList);
+  $.familyBadge.addEventListener("click", () => {
+    if (account && listInfo && listInfo.members.length > 1) openAccountModal();
+    else makeListTogether();
   });
+
+  // Phone quick actions: the FAB's sheet hands off to the sheet each row opens.
+  wireSheet($.quickActionsOverlay, $.closeQuickActionsBtn);
+  $.fabBtn.addEventListener("click", () => {
+    haptic([12]);
+    $.qaNewListBtn.classList.toggle("hidden", !BACKEND_URL);
+    openSheet($.quickActionsOverlay);
+  });
+  [[$.qaNewListBtn, openNewList], [$.qaTemplatesBtn, openTemplates], [$.qaOrderBtn, openOrder]].forEach(([btn, open]) => {
+    btn.addEventListener("click", () => {
+      closeSheet($.quickActionsOverlay);
+      open();
+    });
+  });
+
+  $.manageNewListBtn.addEventListener("click", openNewList);
+  $.manageInviteBtn.addEventListener("click", makeListTogether);
+  $.manageTemplatesBtn.addEventListener("click", () => openTemplates());
+  $.manageOrderBtn.addEventListener("click", () => openOrder());
   wireSheet($.shareFallbackOverlay, $.closeShareFallbackBtn);
   [$.shareWhatsappLink, $.shareSmsLink].forEach((a) => a.addEventListener("click", () => {
     setTimeout(() => closeSheet($.shareFallbackOverlay), 300);
@@ -3452,9 +3528,6 @@
     toast({ text: "Premium יגיע בקרוב — נעדכן אתכם ראשונים!", icon: "✨", ms: 3500 });
   });
   $.profileSyncBtn.addEventListener("click", () => openWelcome());
-  $.profileListsBtn.addEventListener("click", openListsSheet);
-  $.profileTemplatesBtn.addEventListener("click", openTemplates);
-  $.profileOrderBtn.addEventListener("click", openOrder);
   $.syncNowBtn.addEventListener("click", () => {
     if (!sync) return;
     sync.kick();

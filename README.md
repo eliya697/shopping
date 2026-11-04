@@ -10,7 +10,7 @@ An offline-first shopping list (Hebrew, RTL, dark Listonic-style UI) with multip
 
 | | |
 |---|---|
-| **Dashboard + shopping view** | The app opens on a **dashboard** (🏠): the active list with a progress ring and a big *המשך לקנות* button, family sharing (members, invite), AI Chef shortcuts, and all your lists. The **shopping view** is a distraction-free full-screen mode: a one-row header (back, list name, sync dot, ⋮ options), search + aisle toggle, the list, and the add bar on the bottom edge. Templates, aisle order, members, clear and reset live in the ⋮ sheet. Back gesture / Android back returns to the dashboard; reopening the app within 30 minutes of shopping goes straight back to the list. The floating dock has 🏠 *Home*, ✦ *AI Chef* and 👤 *Profile*. |
+| **Dashboard + shopping view** | The app opens on a **dashboard** (🏠). On a phone it shows only the active list (progress ring, preview, big *המשך לקנות* button), with family sharing as a compact badge in the header and a floating **+** that opens quick actions (new list, templates, aisle order). From 700px wide the dashboard adds the family-sharing card, AI Chef shortcuts and all your lists. The **shopping view** is a distraction-free full-screen mode: a one-row header (back, list name, sync dot, ⋮ options), search + aisle toggle, the list, and the add bar on the bottom edge. Templates, aisle order, members, clear and reset live in the ⋮ sheet. Back gesture / Android back returns to the dashboard; reopening the app within 30 minutes of shopping goes straight back to the list. The floating dock (a side rail on desktop) has 🏠 *Home*, ✦ *AI Chef*, 📋 *Lists* (all lists, new/join, invite, templates, aisle order) and 👤 *Profile*. |
 | **AI assistant** | Chat with Gemini about meals, recipes, what's in season, budget shopping. Suggested products come back as cards with **הוסף לרשימה** per item and **הוסף הכל** per recipe. Quick-prompt chips, voice questions, and the open items on your list are sent as context so it doesn't suggest what you already have. Signed-in users only. |
 | **Item icons** | Every item gets an emoji from its name (“חלב” → 🥛, “לחם” → 🍞, “עגבניה” → 🍅), falling back to its section's icon. |
 | **Checked items drawer** | Checked items collapse into a *פריטים שסומנו (n)* drawer at the bottom of the list, with a 🧹 clear button. A search always shows its checked matches. |
@@ -30,7 +30,7 @@ Typed input understands quantities too: `2 חלב`, `חלב x2`, `חצי קיל�
 
 ```
 shop app/
-├── index.html              # UI: dashboard, shopping view, AI / Profile tabs, dock, sheets, update banner
+├── index.html              # UI: dashboard, shopping view, AI / Lists / Profile tabs, dock, FAB, sheets, update banner
 ├── style.css               # glassmorphism design system: dark (default) + light tokens
 ├── app.js                  # state, rendering (keyed DOM patching), actions, sync wiring, dashboard + views
 ├── local-db.js             # IndexedDB key-value store (memory-first reads, batched writes, localStorage fallback)

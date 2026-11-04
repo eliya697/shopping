@@ -37,6 +37,11 @@
         <p class="home-hello" id="homeHello">שלום 👋</p>
         <h1 class="home-title">הקניות שלך</h1>
       </div>
+      <!-- Phone: family sharing as a header badge (wider screens show the full card) -->
+      <button class="family-badge hidden" id="familyBadge">
+        <span class="member-stack" id="badgeStack" aria-hidden="true"></span>
+        <span class="family-badge-text" id="familyBadgeText">שיתוף</span>
+      </button>
       <button class="avatar avatar-btn" id="homeAvatarBtn" aria-label="פרופיל">🧑</button>
     </header>
 
@@ -71,8 +76,10 @@
         </button>
       </section>
 
+      <!-- Everything below the hero is for wider screens. On a phone it lives in the
+           header badge, the dock (AI Chef, Lists) and the quick-actions button. -->
       <!-- Family sharing -->
-      <section class="card dash-card" id="familyCard">
+      <section class="card dash-card wide-only" id="familyCard">
         <div class="card-head">
           <span class="card-icon" aria-hidden="true">👨‍👩‍👧</span>
           <div class="card-head-text">
@@ -91,7 +98,7 @@
       </section>
 
       <!-- AI Chef quick access -->
-      <section class="card dash-card chef-card">
+      <section class="card dash-card chef-card wide-only">
         <div class="card-head">
           <span class="card-icon chef" aria-hidden="true">✨</span>
           <div class="card-head-text">
@@ -107,12 +114,12 @@
       </section>
 
       <!-- Every list, one tap into shopping -->
-      <section class="settings-group hidden" id="homeListsSection">
+      <section class="settings-group wide-only hidden" id="homeListsSection">
         <h3 class="group-title">הרשימות שלי</h3>
         <div class="card card-list" id="homeLists"></div>
       </section>
 
-      <div class="shortcut-grid">
+      <div class="shortcut-grid wide-only">
         <button class="shortcut" id="homeTemplatesBtn"><span aria-hidden="true">⭐</span>תבניות</button>
         <button class="shortcut" id="homeOrderBtn"><span aria-hidden="true">🧭</span>סדר המעברים</button>
         <button class="shortcut hidden" id="homeNewListBtn"><span aria-hidden="true">📋</span>רשימה חדשה</button>
@@ -238,6 +245,35 @@
     </footer>
   </section>
 
+  <!-- ================= Lists & management view ================= -->
+  <section class="tab-panel hidden" id="manageTab" data-tab="manage">
+    <header class="app-header glass">
+      <div class="header-top">
+        <div class="header-title">
+          <h1>📋 רשימות</h1>
+          <p class="subtitle">כל הרשימות, תבניות וסדר המעברים</p>
+        </div>
+      </div>
+    </header>
+
+    <main class="tab-body">
+      <section class="settings-group">
+        <h3 class="group-title">הרשימות שלי</h3>
+        <div class="card card-list" id="manageLists"></div>
+      </section>
+
+      <section class="settings-group">
+        <h3 class="group-title">ניהול</h3>
+        <div class="card card-list">
+          <button class="row row-btn hidden" id="manageNewListBtn"><span class="row-icon">➕</span><div class="row-main"><div class="row-title">רשימה חדשה</div><div class="row-sub">או הצטרפות לרשימה של מישהו אחר</div></div><span class="row-chev">‹</span></button>
+          <button class="row row-btn hidden" id="manageInviteBtn"><span class="row-icon">👥</span><div class="row-main"><div class="row-title">הזמנה לרשימה</div><div class="row-sub" id="manageInviteSub">קישור שמצרף את בני הבית מיד</div></div><span class="row-chev">‹</span></button>
+          <button class="row row-btn" id="manageTemplatesBtn"><span class="row-icon">⭐</span><div class="row-main"><div class="row-title">תבניות מועדפות</div></div><span class="row-chev">‹</span></button>
+          <button class="row row-btn" id="manageOrderBtn"><span class="row-icon">🧭</span><div class="row-main"><div class="row-title">סדר המעברים בסופר</div></div><span class="row-chev">‹</span></button>
+        </div>
+      </section>
+    </main>
+  </section>
+
   <!-- ================= Profile view ================= -->
   <section class="tab-panel hidden" id="profileTab" data-tab="profile">
     <header class="app-header glass">
@@ -350,15 +386,6 @@
         </div>
       </section>
 
-      <section class="settings-group">
-        <h3 class="group-title">רשימות</h3>
-        <div class="card card-list">
-          <button class="row row-btn hidden" id="profileListsBtn"><span class="row-icon">📋</span><div class="row-main"><div class="row-title">הרשימות שלי</div></div><span class="row-chev">‹</span></button>
-          <button class="row row-btn" id="profileTemplatesBtn"><span class="row-icon">⭐</span><div class="row-main"><div class="row-title">תבניות מועדפות</div></div><span class="row-chev">‹</span></button>
-          <button class="row row-btn" id="profileOrderBtn"><span class="row-icon">🧭</span><div class="row-main"><div class="row-title">סדר המעברים בסופר</div></div><span class="row-chev">‹</span></button>
-        </div>
-      </section>
-
       <section class="settings-group hidden" id="deviceSection">
         <div class="card card-list">
           <button class="row row-btn row-danger" id="logoutBtn"><span class="row-icon">🚪</span><div class="row-main"><div class="row-title">התנתקות מהמכשיר</div></div></button>
@@ -380,11 +407,36 @@
       <span class="nav-icon" aria-hidden="true">✨</span>
       <span>AI Chef</span>
     </button>
+    <button class="nav-btn" data-tab="manage">
+      <span class="nav-icon" aria-hidden="true">📋</span>
+      <span>רשימות</span>
+    </button>
     <button class="nav-btn" data-tab="profile">
       <span class="nav-icon" aria-hidden="true">🧑</span>
       <span>פרופיל</span>
     </button>
   </nav>
+
+  <!-- Phone home: quick actions, in thumb reach above the dock -->
+  <button class="fab" id="fabBtn" aria-label="פעולות מהירות" aria-haspopup="dialog" title="פעולות מהירות">
+    <svg viewBox="0 0 24 24" width="28" height="28" aria-hidden="true"><path fill="currentColor" d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+  </button>
+
+  <div class="modal-overlay hidden" id="quickActionsOverlay">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2>פעולות מהירות</h2>
+        <button class="icon-btn" id="closeQuickActionsBtn" aria-label="סגור">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="card card-list menu-list">
+          <button class="row row-btn hidden" id="qaNewListBtn"><span class="row-icon">➕</span><div class="row-main"><div class="row-title">רשימה חדשה</div><div class="row-sub">או הצטרפות לרשימה קיימת</div></div><span class="row-chev">‹</span></button>
+          <button class="row row-btn" id="qaTemplatesBtn"><span class="row-icon">⭐</span><div class="row-main"><div class="row-title">בחירת תבנית</div><div class="row-sub">טעינת רשימה שמורה בלחיצה</div></div><span class="row-chev">‹</span></button>
+          <button class="row row-btn" id="qaOrderBtn"><span class="row-icon">🧭</span><div class="row-main"><div class="row-title">סדר המעברים</div><div class="row-sub">לפי המסלול שלכם בסופר</div></div><span class="row-chev">‹</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- Shopping view options: everything that used to crowd its header -->
   <div class="modal-overlay hidden" id="shopMenuOverlay">

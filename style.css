@@ -716,6 +716,7 @@ body:has(.modal-overlay:not(.hidden)) .orb { animation-play-state: paused; }
 
 /* ---------- Floating bottom dock ---------- */
 .bottom-nav {
+  --tabs: 4;
   position: fixed;
   left: 50%;
   bottom: calc(var(--dock-gap) + var(--safe-bottom));
@@ -726,7 +727,7 @@ body:has(.modal-overlay:not(.hidden)) .orb { animation-play-state: paused; }
   height: 64px;
   padding: 6px;
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(var(--tabs), 1fr);
   border-radius: var(--radius);
   background: var(--glass-bg-strong);
   -webkit-backdrop-filter: blur(22px) saturate(1.4);
@@ -738,7 +739,7 @@ body:has(.modal-overlay:not(.hidden)) .orb { animation-play-state: paused; }
   position: absolute;
   top: 6px;
   bottom: 6px;
-  width: calc((100% - 12px) / 3);
+  width: calc((100% - 12px) / var(--tabs));
   inset-inline-start: 6px;
   /* Slides by its own width per tab: a compositor-only transform, not a layout animation.
      RTL: the first tab is on the right, so later tabs are to the left (negative X). */
@@ -1735,7 +1736,8 @@ button, a, label.row, input, .item-main { touch-action: manipulation; }
 .chef-prompts::-webkit-scrollbar { display: none; }
 .chef-prompts .chip { min-height: 40px; }
 
-#homeLists .row.active .row-title { color: var(--accent-text); }
+#homeLists .row.active .row-title,
+#manageLists .row.active .row-title { color: var(--accent-text); }
 
 .shortcut-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; }
 .shortcut {
@@ -1752,6 +1754,63 @@ button, a, label.row, input, .item-main { touch-action: manipulation; }
 }
 .shortcut span { font-size: 1.3rem; }
 .shortcut:active { transform: scale(0.96); background: var(--glass-hover); }
+
+/* ---------- Phone home: family badge + quick-actions FAB ----------
+ * Below 700px the dashboard is just the active list. Sharing shrinks to a badge in
+ * the header, and New list / Templates / Aisle order move behind a floating "+".
+ */
+.family-badge {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 48%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 4px;
+  padding-inline: 6px 12px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--text-dim);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+}
+.family-badge.shared { color: var(--text); border-color: rgba(0, 230, 118, 0.35); }
+.family-badge:not(.shared) .member-stack::before { content: "👥"; font-size: 1.05rem; padding-inline: 4px 0; }
+.family-badge .member-dot { width: 28px; height: 28px; font-size: 0.72rem; }
+.family-badge-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.family-badge:active { transform: scale(0.96); }
+
+/* Physical right: under the right thumb, above the dock's Home tab. */
+.fab {
+  position: fixed;
+  right: 18px;
+  bottom: calc(var(--nav-h) - 2px);
+  z-index: 45;
+  width: 60px;
+  height: 60px;
+  border-radius: 20px;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--on-accent);
+  background: linear-gradient(135deg, var(--accent), var(--accent-strong));
+  box-shadow: var(--accent-glow), 0 10px 30px rgba(0, 0, 0, 0.4);
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+body[data-tab="home"] .fab { display: flex; }
+.fab:active { transform: scale(0.92); }
+
+@media (max-width: 699.98px) {
+  .wide-only { display: none !important; }
+  /* The hero is the whole screen now: let it breathe. */
+  .home-body > .list-hero { margin-bottom: 0; }
+  .list-hero .btn-cta { min-height: 60px; font-size: 1.1rem; }
+}
+@media (min-width: 700px) {
+  .family-badge, .fab { display: none !important; }
+}
 
 /* ---------- Clean shopping view ----------
  * Full screen: the dock is hidden, the header is one compact row, and the add bar
@@ -1936,7 +1995,7 @@ img, svg { -webkit-user-drag: none; user-drag: none; }
     max-width: none;
     height: auto;
     grid-template-columns: 1fr;
-    grid-template-rows: repeat(3, 78px);
+    grid-template-rows: repeat(var(--tabs), 78px);
     gap: 0;
   }
   .nav-indicator {
