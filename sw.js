@@ -75,7 +75,8 @@ self.addEventListener("push", (event) => {
   }
   event.waitUntil((async () => {
     const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-    if (windows.some((c) => c.visibilityState === "visible")) return;
+    // A test notification (Profile -> "send a test") shows even with the app on screen.
+    if (data.tag !== "push-test" && windows.some((c) => c.visibilityState === "visible")) return;
     await self.registration.showNotification(data.title || "רשימת קניות 🛒", {
       body: data.body || "יש עדכון ברשימה",
       icon: "./icons/icon-192.png",
@@ -122,12 +123,14 @@ self.addEventListener("fetch", (event) => {
   // Never touch cross-origin traffic (the Socket.io / API backend).
   if (url.origin !== self.location.origin) return;
 
-  // The admin dashboard is network-only: never cached, never swapped for the app shell.
-  if (/\/admin(\.html|\.js)?$/.test(url.pathname)) return;
+  // The admin dashboard and the privacy page are network-only: never cached, never swapped for the app shell.
+  if (/\/(admin(\.html|\.js)?|privacy\.html)$/.test(url.pathname)) return;
 
   // Invite deep links (…/join/?code=X): hand the code to the app. Serving the shell at
-  // /join/ itself would break its relative script and style paths.
+  // /join/ itself would break its relative script and style paths. On Android the page
+  // itself loads instead: it offers to open the invite in the installed Android app.
   if (request.mode === "navigate" && /\/join\/?$/.test(url.pathname)) {
+    if (/Android/i.test(self.navigator.userAgent)) return; // network: the page itself offers the app
     const code = url.searchParams.get("code") || url.searchParams.get("join") || "";
     const target = new URL("./", self.registration.scope);
     if (code) target.searchParams.set("join", code);

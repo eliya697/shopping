@@ -26,7 +26,7 @@
     // The public web app; invite links created inside the Android app point here.
     PUBLIC_URL: "https://eliya697.github.io/shopping/",
     GOOGLE_CLIENT_ID: "",
-    APP_VERSION: "3.0",
+    APP_VERSION: "3.1",
     NATIVE_PUSH: false,
   };
 })();

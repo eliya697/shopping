@@ -32,6 +32,7 @@
     "list:shared_notification",
     "list:removed",
     "list:member_joined",
+    "list:owner_changed",
     "list:activity",
     "item:added",
     "item:toggled",

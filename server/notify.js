@@ -6,6 +6,7 @@
  *   GET  /api/push/key                                   -> { publicKey }  (null = push not configured)
  *   POST /api/push/subscribe    { subscription }  Bearer -> { ok }
  *   POST /api/push/unsubscribe  { endpoint }      Bearer -> { ok }
+ *   POST /api/push/test                           Bearer -> { ok, sent }  (to the caller's own devices)
  *
  * Push reaches a phone even when the app is closed (the browser's push service wakes
  * sw.js, which shows the notification). Sockets keep doing the live updates; sw.js
@@ -33,6 +34,7 @@ const express = require("express");
 const webpush = require("web-push");
 const store = require("./db");
 const roles = require("./roles");
+const { slidingWindow } = require("./rate-limit");
 
 const BATCH_MS = 8000;
 const MAX_WAIT_MS = 30000;
@@ -296,6 +298,25 @@ function pushRouter(notifier) {
     if (!valid) return res.status(400).json({ error: "invalid subscription" });
     await store.savePushSubscription(user.userId, { endpoint, p256dh: keys.p256dh, auth: keys.auth });
     res.json({ ok: true });
+  });
+
+  /*
+   * "Send a test notification" in Profile: pushes to every device of the caller's account.
+   * { ok, sent } — sent 0 means no device of this account is subscribed (or every send failed).
+   */
+  const testLimit = slidingWindow({ limit: 5, windowMs: 60 * 1000 });
+  router.post("/test", async (req, res) => {
+    if (!notifier.enabled) return res.status(501).json({ error: "push is not configured", code: "PUSH_DISABLED" });
+    const user = await signedIn(req, res);
+    if (!user) return;
+    if (testLimit.hit(user.userId)) return res.status(429).json({ error: "too many tests, wait a minute", code: "RATE_LIMITED" });
+    const sent = await notifier.deliver([user.userId], {
+      title: "🔔 בדיקת התראות",
+      body: "ההתראות עובדות! כך תדעו כשמישהו מעדכן רשימה משותפת.",
+      tag: "push-test",
+      url: "./",
+    });
+    res.json({ ok: sent > 0, sent });
   });
 
   router.post("/unsubscribe", async (req, res) => {

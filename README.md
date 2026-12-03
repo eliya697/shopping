@@ -76,7 +76,23 @@ shop app/
 | `token` (256-bit random) | ❌ secret | Authenticates the socket and API calls; never shown in the app |
 | `listId` | – | Your first list, created with the account |
 
-The server stores only a SHA-256 hash of the token.
+The server stores only a SHA-256 hash of the token. Tokens never expire: a device stays signed in until it signs out. The Android app also keeps the account in its own storage (`AccountStore`, a local plugin over SharedPreferences, included in Android's app backup), so a cleared WebView doesn't sign it out.
+
+An account made this way (a *guest*: a name only) has no way back in from another device. The sign-in page (`#welcomeOverlay`, full screen) offers the ways that do, and Profile asks guests to save their account with one of them:
+
+| Endpoint (`/api/auth`) | |
+|---|---|
+| `GET /config` | `{ googleClientId, passwordReset }` (whether reset emails can be sent) |
+| `POST /google { credential }` | Sign in with Google (below) |
+| `POST /register { name, email, password }` | A new account (201). With the Bearer token of an account that has no email sign-in yet (a guest, or a Google account), adds it to that account instead: same account, same token, `upgraded: true`. `EMAIL_TAKEN` (409), `INVALID_EMAIL`, `PASSWORD_TOO_SHORT` (< 8), `NAME_REQUIRED` |
+| `POST /login { email, password }` | `INVALID_CREDENTIALS` (401) for a wrong email or password alike |
+| `POST /password/forgot { email }` | Emails a 6-digit code (15 minutes, 5 tries). Same answer with or without an account. 501 `RESET_DISABLED` without `BREVO_API_KEY` |
+| `POST /password/reset { email, code, password }` | Sets the password and signs in. `INVALID_CODE` |
+| `POST /password/change { currentPassword, newPassword }` *(Bearer)* | |
+| `GET /account` *(Bearer)* | `{ user, account }` |
+| `DELETE /account { confirm: true }` *(Bearer)* | Deletes the account: lists shared with others pass to the member who joined first, lists of its own are deleted |
+
+Sign-in answers are `{ token, user, account: { loginEmail, hasPassword, googleLinked, googleEmail }, lists, created, merged }`; the socket's `session` event carries the same `account`. Signing in on a device that is on a guest account merges the guest into the account signed in to (keeping the device's token), so a list joined from an invite comes along; a device on another real account switches accounts instead. Passwords are stored as scrypt hashes (N=16384, r=8, p=1). Rate limits: login 20 failures per IP / 8 per email per 15 minutes, register 10 per IP per hour, reset codes 3 per email per hour.
 
 ### Device pairing
 
@@ -89,11 +105,12 @@ Because the database only has the token's hash, the code carries the signed-in d
 
 ### Invite deep links
 
-`…/join/?code=ABCD2345` is served by `join/index.html`, which has link-preview meta tags for WhatsApp/SMS and forwards to `…/?join=ABCD2345`. For installed users the service worker does that redirect itself. The app then joins as soon as the socket is online. You can also paste a whole link (or just the code) in *My lists → join*.
+`…/join/?code=ABCD2345` is served by `join/index.html`, which has link-preview meta tags for WhatsApp/SMS and forwards to `…/?join=ABCD2345`. For installed users the service worker does that redirect itself. On Android the page instead offers **פתיחה באפליקציה**: an `intent://` link to `shoppinglist://join?code=…` that opens the Android app (falling back to the web app when it isn't installed), so the invite joins the account the app is signed in to rather than a new one in the browser. The app also handles `shoppinglist://pair?code=123456`. Without an account, an invite opens the sign-in page with the invite on top (signing in joins the list; *join as a guest* is one tap). The app then joins as soon as the socket is online. You can also paste a whole link (or just the code) in *My lists → join*.
 
 ### Data model (SQLite dialect, stored in Turso)
 
-- `users(user_id, username, token_hash, created_at, last_seen_at, email)` — `email` is set only by the owner claim
+- `users(user_id, username, token_hash, created_at, last_seen_at, email, google_sub, avatar_url, login_email, password_hash)` — `email` is a verified email (owner claim or Google); `login_email` + `password_hash` are the email sign-in
+- `password_resets(email, code_hash, expires_at, attempts)` — pending *forgot password* codes
 - `user_tokens(token_hash, user_id, created_at)` — extra device tokens of an account, filled when one account is merged into another (owner recovery)
 - `lists(list_id, owner_id, name, share_code, created_at)`
 - `list_members(list_id, user_id, joined_at)` is the members array, stored as a join table
@@ -114,13 +131,17 @@ Client → server calls all take an ack callback `{ ok, error? }`.
 | `list:share_code { listId, regenerate? }` | ack `{ code }`; only the owner can regenerate |
 | `list:join_by_code { code }` | `list:member_joined`, `list:members`, `lists:updated` |
 | `share:list { listId, targetUserId }` *(owner)* | `list:shared_notification` to the target, `list:members`, `lists:updated` |
-| `list:remove_member { listId, userId }` | `list:removed { reason }` to that user, `list:members` |
+| `list:remove_member { listId, userId }` | `list:removed { reason }` to that user, `list:members`. The owner can leave a shared list: it passes to the member who joined first (`list:owner_changed { reason: "left" }` to them, ack `{ newOwnerId }`) |
+| `list:transfer_owner { listId, userId }` *(owner)* | `list:owner_changed { reason: "transferred", from }` to the new owner, `list:members`, `lists:updated` |
+| `list:claim_owner { listId }` | Only when the owner hasn't been seen for 7 days (`list.ownerInactive`); then the caller becomes the owner |
 | `item:add { listId, item }` | `item:added`, or ack `{ mergedInto }` for a duplicate (see below) |
 | `item:update { listId, itemId, changes }` | `item:updated`; only the fields you send change |
 | `item:toggle { listId, itemId, isCompleted }` | `item:toggled` |
 | `item:delete { listId, itemId }` | `item:deleted` |
 | `item:clear_completed` / `list:reset { listId }` | `item:cleared { itemIds }` |
 | `user:rename { username }` | `list:members` |
+
+`list:state` and `list:members` include `ownerInactive`. The admin dashboard can also merge an account into another one (*מיזוג לחשבון…*), which moves its lists, ownership and devices: the repair for someone who lost their account and came back on a new one.
 
 Every write checks list membership. Nobody can end up with zero lists: you can't delete or leave your only list, and a user removed from their last list gets a fresh one. Wrong invite codes are rate-limited per user (10 per 10 minutes).
 
@@ -199,7 +220,9 @@ Every `/api/admin/*` route except `check`, `login` and `claim-owner` is behind `
 
 ### Sign in with Google
 
-`POST /api/auth/google { credential }` (optionally with the device's `Authorization: Bearer <token>`) verifies the Google ID token with Google's keys (`aud` must be `GOOGLE_CLIENT_ID`) and answers `{ token, user, email, lists, created, merged }`. The Google account (`users.google_sub`) is what makes an account survive a wiped browser: signing in with it on any device returns the same account and lists. Resolution order: the account already linked to that Google id → an account holding the same verified email (an owner claimed with the secret key) → the device's current account (gets linked) → a new account. A fresh device account is merged into the linked one, so nothing on the device is lost. A Google email marked verified is stored as the account's verified email, so `ADMIN_EMAIL`'s Google account is the owner. `GET /api/auth/config` serves the public client id, so it's set only on Render. The button isn't shown inside the Android app (Google blocks web sign-in in WebViews).
+`POST /api/auth/google { credential }` (optionally with the device's `Authorization: Bearer <token>`) verifies the Google ID token with Google's keys (`aud` must be `GOOGLE_CLIENT_ID`) and answers `{ token, user, email, lists, created, merged }`. The Google account (`users.google_sub`) is what makes an account survive a wiped browser: signing in with it on any device returns the same account and lists. Resolution order: the account already linked to that Google id → an account holding the same verified email (an owner claimed with the secret key) → the device's current account (gets linked) → a new account. A fresh device account is merged into the linked one, so nothing on the device is lost. A Google email marked verified is stored as the account's verified email, so `ADMIN_EMAIL`'s Google account is the owner. An account that signs in with that email and a password is never taken over by Google alone (`EMAIL_HAS_PASSWORD`, 409) unless the device is signed in to it, which links Google to it. `GET /api/auth/config` serves the public client id, so it's set only on Render.
+
+Inside the Android app Google blocks its web sign-in, so the app has its own button: the local `GoogleSignIn` plugin (`android/app/src/main/java/…/GoogleSignInPlugin.java`) asks Android's Credential Manager for a Google ID token issued for the **web** client id, and the app sends it to the same endpoint. This needs an OAuth client of type *Android* in the same Google Cloud project, with package `io.github.eliya697.shopping` and the SHA-1 of the key the APK is signed with (`cd android && ./gradlew signingReport`; the debug key differs from a release key, so add one client per key).
 
 ### Notifications (Web Push)
 
@@ -255,6 +278,8 @@ Users on the old version (cache `shopping-list-v2`) have no banner code yet, so 
    | `GOOGLE_CLIENT_ID` | OAuth client id (type *Web application*) from [Google Cloud Console](https://console.cloud.google.com/apis/credentials); enables *Sign in with Google*. Add `https://eliya697.github.io` and `http://localhost:5173` as Authorized JavaScript origins |
    | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | from `npx web-push generate-vapid-keys`; enable push notifications. Generate once and keep them: new keys drop every existing subscription |
    | `FCM_SERVICE_ACCOUNT` | push in the Android app: the Firebase project's service-account key (Firebase console → Project settings → Service accounts → *Generate new private key*), the whole JSON or its base64 |
+   | `BREVO_API_KEY` | optional: an API key from [Brevo](https://www.brevo.com) (free tier) for *forgot password* emails. Render's free plan blocks SMTP, so mail goes through Brevo's HTTP API. Without it the app shows other ways back in |
+   | `MAIL_FROM` / `MAIL_FROM_NAME` | the sender address (verified in Brevo) and name for those emails |
 
    `PORT` is set by Render automatically.
 
@@ -304,7 +329,9 @@ In Android Studio, press ▶ to run on a device or emulator, or use **Build → 
 - **Theme:** dark window and splash (`#121212`) in `android/app/src/main/res/values/styles.xml` + `colors.xml`, so the app never flashes white on launch.
 - **Full screen:** no action bar, edge-to-edge (`EdgeToEdge.enable` in `MainActivity`). The page background shows behind the status bar, and Capacitor's `SystemBars` plugin passes the bar sizes to CSS as `--safe-area-inset-*`. The status-bar icon color follows the in-app theme.
 - **Keyboard:** `adjustResize`, so the add bar and chat input stay above the keyboard.
-- **Back button:** closes the open sheet, then returns to the Lists tab, then exits.
+- **Back button:** steps back on the sign-in page, closes the open sheet, then returns to the Lists tab, then exits.
+- **Google sign-in and the saved account:** two local plugins registered in `MainActivity`: `GoogleSignInPlugin` (see *Sign in with Google*) and `AccountStorePlugin`. Install new APKs as an update over the old one (same signing key): uninstalling first erases the app's data.
+- **Deep links:** `shoppinglist://join?code=…` and `shoppinglist://pair?code=…` (intent filter in `AndroidManifest.xml`, handled through the App plugin's `appUrlOpen` / `getLaunchUrl`).
 - **Icons:** the generated project uses Capacitor's default launcher icon. Replace it with `npx @capacitor/assets generate` (from a 1024×1024 `assets/icon.png`) or Android Studio's *Image Asset* tool.
 - **Push notifications:** in the Firebase console, add an Android app with package `io.github.eliya697.shopping`, download `google-services.json` into `android/app/` (gitignored, so it stays on your machine; the build needs it), then `npm run cap:sync`; the build prints whether push is on. Set `FCM_SERVICE_ACCOUNT` on Render from the same project.
 - **Voice input** is hidden in the Android app: Android's WebView has no Web Speech API. A native speech-recognition plugin would be needed to bring it back.

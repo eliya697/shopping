@@ -183,7 +183,10 @@
     "manageLists", "manageNewListBtn", "manageInviteBtn", "manageInviteSub", "manageTemplatesBtn", "manageOrderBtn",
     // tabs & profile
     "bottomNav", "profileGuestSection", "profileSyncBtn", "profileAccountSection", "profileSyncSection",
-    "syncDetailText", "syncNowBtn", "deviceSection",
+    "syncDetailText", "syncNowBtn", "deviceSection", "saveAccountSection", "saveWithEmailBtn", "signInMethodsSection",
+    "googleMethodSub", "emailMethodSub", "addPasswordBtn", "changePasswordBtn", "notifyTestBtn", "deleteAccountBtn",
+    "profilePrivacyLink", "passwordOverlay", "closePasswordBtn", "passwordForm", "passwordUserField",
+    "currentPasswordInput", "newPasswordInput", "passwordStatus", "passwordSaveBtn",
     "appVersion", "premiumSection", "premiumBtn", "notifySwitch", "notifySub", "themeSwitch",
     // roles
     "profileRoleBadge", "ownerToolsSection", "adminDashboardBtn", "ownerOverlay",
@@ -208,15 +211,19 @@
     // share / account sheet
     "accountOverlay", "accountTitle", "closeAccountBtn", "listSettingsSection", "listNameInput",
     "saveListNameBtn", "regenCodeBtn", "membersTitle", "membersList", "sharedWithMeSection", "sharedByText",
-    "leaveListBtn", "deleteListSection", "deleteListBtn", "usernameInput", "saveUsernameBtn", "syncStatusText",
+    "leaveListBtn", "deleteListSection", "deleteListBtn", "claimOwnerCard", "claimOwnerText", "claimOwnerBtn",
+    "ownerLeaveSection", "ownerLeaveText", "ownerLeaveBtn", "usernameInput", "saveUsernameBtn", "syncStatusText",
     // profile & device pairing
     "profileAvatar", "profilePairBtn", "pairDeviceBtn", "pairOverlay", "closePairBtn", "pairCode",
     "pairTimer", "pairRefreshBtn",
     "logoutBtn", "googleLinkSection", "welcomeOrDivider",
     // welcome
     "welcomeOverlay", "closeWelcomeBtn", "welcomeText", "registerPanel", "linkPanel", "welcomeNameInput",
-    "registerBtn", "showLinkPanelBtn", "showRegisterPanelBtn", "linkCodeInput", "linkDeviceBtn",
-    "welcomeStatus", "skipWelcomeBtn",
+    "registerBtn", "showLinkPanelBtn", "linkCodeInput", "linkDeviceBtn", "welcomeStatus", "skipWelcomeBtn",
+    "authBackBtn", "authInvite", "emailPanel", "forgotPanel", "emailSignupBtn", "emailLoginBtn",
+    "authTabRegister", "authTabLogin", "emailForm", "authNameField", "authEmailInput", "authPasswordInput",
+    "authPasswordHint", "forgotBtn", "forgotStepEmail", "forgotStepCode", "forgotNoMail", "forgotEmailInput",
+    "forgotSendBtn", "forgotSentText", "resetCodeInput", "resetPasswordInput", "resetSubmitBtn", "forgotResendBtn",
   ].forEach((id) => { $[id] = el(id); });
 
   /* ---------- Sheets (bottom modals) ---------- */
@@ -414,6 +421,7 @@
     const permission = pushPermission();
     const serverOff = NativePush ? pushKey !== undefined && !pushFcm : pushKey === null;
     $.notifySwitch.checked = notificationsOn();
+    $.notifyTestBtn.classList.toggle("hidden", !account || !notificationsOn());
     $.notifySwitch.disabled = !pushSupported || permission === "denied";
     $.notifySub.textContent = needsHomeScreen ? "ב-iPhone: הוסיפו את האפליקציה למסך הבית (שיתוף ← הוספה למסך הבית) כדי לקבל התראות"
       : !pushSupported ? "לא נתמך במכשיר הזה — ההתראות יופיעו בתוך האפליקציה"
@@ -616,7 +624,13 @@
     NativePush.addListener("pushNotificationActionPerformed", ({ notification } = {}) => {
       openListFromNotification(notification && notification.data && notification.data.listId);
     });
-    // In the foreground the plugin shows nothing (no presentationOptions): the socket toast covers it.
+    // With the app open the system shows nothing (no presentationOptions): the socket toast covers list
+    // changes, and a test notification is confirmed here.
+    NativePush.addListener("pushNotificationReceived", (notification = {}) => {
+      if (notification.data && notification.data.tag === "push-test") {
+        toast({ key: "push-test", text: "התראת הבדיקה הגיעה למכשיר ✓ כשהאפליקציה סגורה היא תופיע בשורת ההתראות", icon: "🔔", ms: 6000 });
+      }
+    });
     Promise.resolve(NativePush.createChannel({
       id: NATIVE_CHANNEL,
       name: "עדכונים ברשימות",
@@ -1937,9 +1951,47 @@
       account.role = user.role === "owner" ? "owner" : "user";
       account.isAdmin = account.role === "owner" && user.isAdmin === true;
     }
-    writeJSON(STORAGE_KEYS.account, account);
+    saveAccount();
     renderRole();
   }
+
+  function saveAccount() {
+    if (!account) return;
+    writeJSON(STORAGE_KEYS.account, account);
+    AccountStore.save(account);
+  }
+
+  /*
+   * The Android app keeps a second copy of the account in its own storage
+   * (SharedPreferences, through the local AccountStore plugin). Android may clear a
+   * WebView's localStorage, and that copy is part of Android's app backup, so the
+   * account also survives a cleared WebView or a restore onto a new phone.
+   */
+  const AccountStore = (() => {
+    const plugin = Native.isApp ? Native.plugin("AccountStore") : null;
+    let last = null;
+    function save(acc) {
+      if (!plugin) return;
+      const value = acc ? JSON.stringify(acc) : null;
+      if (value === last) return;
+      last = value;
+      Promise.resolve(value ? plugin.set({ value }) : plugin.clear()).catch(() => {});
+    }
+    /* Before boot: put the saved account back if localStorage lost it. Never waits more than 1.5s. */
+    async function restore() {
+      if (!plugin || !BACKEND_URL || readJSON(STORAGE_KEYS.account, null)) return;
+      try {
+        const got = await Promise.race([plugin.get(), sleep(1500).then(() => null)]);
+        const saved = got && got.value ? JSON.parse(got.value) : null;
+        if (saved && saved.token && saved.userId) {
+          writeJSON(STORAGE_KEYS.account, saved);
+          last = got.value;
+          console.info("[account] restored from the app's storage");
+        }
+      } catch (e) {}
+    }
+    return { save, restore };
+  })();
 
   function renderRole() {
     const signedIn = !!account;
@@ -2065,10 +2117,7 @@
     const name = account.username || "";
     paintAvatar($.profileAvatar, initials(name));
     renderRole();
-    // Not linked to Google yet: the account lives only in this device's storage — offer the fix.
-    const offerGoogle = !account.googleLinked && GoogleAuth.available();
-    $.googleLinkSection.classList.toggle("hidden", !offerGoogle);
-    if (offerGoogle && activeTab === "profile") GoogleAuth.mount($.googleLinkSection);
+    renderSignInMethods();
     if (document.activeElement !== $.usernameInput) $.usernameInput.value = name;
     updateSaveNameBtn();
     $.syncStatusText.innerHTML = "";
@@ -2082,6 +2131,124 @@
     $.syncDetailText.textContent = pendingCount
       ? `${pendingCount} שינויים שמורים במכשיר וממתינים לשליחה`
       : syncStatus === "online" ? "כל השינויים נשמרו בשרת" : "הרשימות שמורות במכשיר וזמינות גם בלי חיבור";
+  }
+
+  /*
+   * How this account signs in. With neither Google nor an email it exists only on this
+   * device (a guest, or an account from before sign-in existed): ask to save it.
+   * The methods arrive with the session, so an account cached before that shows nothing yet.
+   */
+  function renderSignInMethods() {
+    const known = "loginEmail" in account;
+    const saved = !!(account.googleLinked || account.loginEmail);
+    const onScreen = activeTab === "profile";
+    $.saveAccountSection.classList.toggle("hidden", !known || saved);
+    $.signInMethodsSection.classList.toggle("hidden", !known || !saved);
+    if (!known) return;
+    if (!saved) {
+      if (onScreen) GoogleAuth.mount($.saveAccountSection);
+      return;
+    }
+    const offerGoogle = !account.googleLinked && GoogleAuth.available();
+    $.googleMethodSub.textContent = account.googleLinked ? `מחובר${account.email ? " · " + account.email : ""} ✓` : "לא מחובר";
+    $.googleLinkSection.classList.toggle("hidden", !offerGoogle);
+    if (offerGoogle && onScreen) GoogleAuth.mount($.googleLinkSection);
+    $.emailMethodSub.textContent = account.loginEmail ? `${account.loginEmail} ✓` : "לא הוגדר";
+    $.addPasswordBtn.classList.toggle("hidden", !!account.loginEmail);
+    $.changePasswordBtn.classList.toggle("hidden", !account.hasPassword);
+  }
+
+  /* Add an email + password to this account (the server keeps the same account and lists). */
+  function openAddEmail() {
+    openWelcome("", "email");
+    setEmailMode("register");
+    setTimeout(() => $.authEmailInput.focus(), 60);
+  }
+
+  /* ---------- Change password ---------- */
+  function setPasswordStatus(text, isError) {
+    $.passwordStatus.textContent = text;
+    $.passwordStatus.classList.toggle("hidden", !text);
+    $.passwordStatus.classList.toggle("error", !!isError);
+  }
+  function openChangePassword() {
+    if (!account) return;
+    $.passwordUserField.value = account.loginEmail || "";
+    $.currentPasswordInput.value = "";
+    $.newPasswordInput.value = "";
+    setPasswordStatus("");
+    openSheet($.passwordOverlay);
+    setTimeout(() => $.currentPasswordInput.focus(), 60);
+  }
+  async function changePassword() {
+    const currentPassword = $.currentPasswordInput.value;
+    const newPassword = $.newPasswordInput.value;
+    if (!currentPassword) return setPasswordStatus("הזינו את הסיסמה הנוכחית", true);
+    if (newPassword.length < MIN_PASSWORD) return setPasswordStatus(`הסיסמה החדשה צריכה לפחות ${MIN_PASSWORD} תווים`, true);
+    $.passwordSaveBtn.disabled = true;
+    setPasswordStatus("שומרים…");
+    try {
+      const res = await backendFetch("/api/auth/password/change", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + account.token },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      }, (text) => setPasswordStatus(text));
+      if (!res.ok) {
+        setPasswordStatus(res.body.code === "INVALID_CREDENTIALS" ? "הסיסמה הנוכחית שגויה." : authErrorText(res), true);
+        return;
+      }
+      closeSheet($.passwordOverlay);
+      $.currentPasswordInput.value = "";
+      $.newPasswordInput.value = "";
+      toast({ text: "הסיסמה עודכנה", icon: "🔑", ms: 3000 });
+    } catch (e) {
+      setPasswordStatus(unreachableText(e), true);
+    } finally {
+      $.passwordSaveBtn.disabled = false;
+    }
+  }
+
+  /* ---------- Delete the account (shared lists pass to another member) ---------- */
+  function deleteOwnAccount() {
+    if (!account) return;
+    showConfirm("למחוק את החשבון לצמיתות? רשימות שאתם משתפים עם אחרים יעברו לחבר אחר ברשימה, ורשימות שרק שלכם יימחקו מהשרת. אי אפשר לבטל את זה.", async () => {
+      const client = sync;
+      if (client) client.stop(); // the server drops this device's socket; don't reconnect into an auth error
+      try {
+        const res = await backendFetch("/api/auth/account", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json", Authorization: "Bearer " + account.token },
+          body: JSON.stringify({ confirm: true }),
+        }, () => {});
+        if (!res.ok) throw new Error(res.body.error || "delete failed");
+        unsubscribePush(null); // the server already forgot this device's subscriptions
+        dropAccount();
+        GoogleAuth.signedOut();
+        toast({ text: "החשבון נמחק. הפריטים שעל המסך נשארו במכשיר.", icon: "🗑️", ms: 4500 });
+      } catch (e) {
+        if (client && sync === client) client.start();
+        showToast("מחיקת החשבון נכשלה. בדקו את החיבור ונסו שוב.", 4000);
+      }
+    });
+  }
+
+  /* ---------- Test notification (to this account's own devices) ---------- */
+  async function sendTestNotification() {
+    if (!account) return;
+    $.notifyTestBtn.disabled = true;
+    try {
+      pushSyncedFor = null; // re-send this device's subscription first, in case the server lost it
+      await subscribePush().catch(() => false);
+      const res = await backendFetch("/api/push/test", { method: "POST", headers: { Authorization: "Bearer " + account.token } }, () => {});
+      if (res.ok) toast({ text: NativePush ? "נשלחה התראת בדיקה…" : "נשלחה התראת בדיקה — היא אמורה להופיע בעוד כמה שניות", icon: "📨", ms: 4000 });
+      else if (res.status === 501) showToast("ההתראות עדיין לא מוגדרות בשרת", 3500);
+      else if (res.status === 429) showToast("אפשר לשלוח בדיקה נוספת בעוד דקה", 3000);
+      else showToast("השרת לא מצא את המכשיר הזה. כבו והדליקו את ההתראות ונסו שוב.", 4500);
+    } catch (e) {
+      showToast("השרת לא הגיב. נסו שוב בעוד רגע.", 3500);
+    } finally {
+      $.notifyTestBtn.disabled = false;
+    }
   }
 
   function updateSaveNameBtn() {
@@ -2293,7 +2460,7 @@
     $.familyText.textContent = !BACKEND_URL
       ? "שיתוף זמין כשהאפליקציה מחוברת לשרת"
       : !account
-        ? "צרו חשבון (רק שם) ושתפו את הרשימה עם בני הבית"
+        ? "צרו חשבון (חינם) ושתפו את הרשימה עם בני הבית"
         : members.length > 1
           ? `${sharingText()} · ${members.filter((m) => m.userId !== account.userId).map((m) => m.username).slice(0, 3).join(", ")}`
           : "רק את/ה ברשימה — הזמינו את בני הבית";
@@ -2384,7 +2551,7 @@
   /* Several lists need an account (they live on the server). */
   function openNewList() {
     if (!account) {
-      openWelcome("כדי ליצור כמה רשימות או להצטרף לרשימה של מישהו אחר צריך חשבון (חינם, רק שם). הפריטים שכבר ברשימה יישמרו.");
+      openWelcome("כדי ליצור כמה רשימות או להצטרף לרשימה של מישהו אחר צריך חשבון (חינם). הפריטים שכבר ברשימה יישמרו.");
       return;
     }
     openListsSheet();
@@ -2578,7 +2745,7 @@
   async function makeListTogether() {
     if (!BACKEND_URL) return;
     if (!account) {
-      openWelcome("כדי ליצור רשימה ביחד צריך חשבון (חינם, רק שם). הפריטים שכבר ברשימה יישמרו ויסונכרנו לכולם.");
+      openWelcome("כדי ליצור רשימה ביחד צריך חשבון (חינם). הפריטים שכבר ברשימה יישמרו ויסונכרנו לכולם.");
       return;
     }
     haptic([15]);
@@ -2610,7 +2777,15 @@
       const meta = activeListMeta();
       const ownerName = (meta && meta.ownerName) || (listInfo && memberName(listInfo.ownerId)) || "";
       $.sharedByText.textContent = `הרשימה שייכת ל${ownerName}. שינויים שתעשו יופיעו אצל כל המשתתפים.`;
+      // The owner hasn't opened the app for a week (often: lost their account): a member can take over.
+      const canClaim = !!(listInfo && listInfo.ownerInactive);
+      $.claimOwnerCard.classList.toggle("hidden", !canClaim);
+      if (canClaim) $.claimOwnerText.textContent = `${ownerName || "הבעלים"} לא נכנס/ה לאפליקציה כבר יותר משבוע. אפשר לקבל את הבעלות כדי לנהל את הרשימה: שם, קישור הזמנה ומשתתפים.`;
     }
+    // The owner can leave a shared list: it passes to the member who joined first.
+    const heir = own && listInfo ? listInfo.members.find((m) => m.userId !== account.userId) : null;
+    $.ownerLeaveSection.classList.toggle("hidden", !heir);
+    if (heir) $.ownerLeaveText.textContent = `אם תעזבו, הבעלות תעבור ל${heir.username} והרשימה תמשיך אצל שאר המשתתפים.`;
 
     // Members
     $.membersList.innerHTML = "";
@@ -2632,6 +2807,15 @@
         tag.textContent = "בעלים";
         row.appendChild(tag);
       } else if (own) {
+        const crown = document.createElement("button");
+        crown.className = "acc-make-owner";
+        crown.textContent = "👑";
+        crown.title = "העברת הבעלות";
+        crown.setAttribute("aria-label", `העברת הבעלות ל${m.username}`);
+        crown.addEventListener("click", () => {
+          showConfirm(`להעביר את הבעלות על הרשימה ל${m.username}? אחרי זה רק ${m.username} יוכל/תוכל לשנות את שם הרשימה, להסיר משתתפים ולמחוק אותה.`, () => transferOwner(m.userId, m.username));
+        });
+        row.appendChild(crown);
         const rm = document.createElement("button");
         rm.className = "acc-remove";
         rm.textContent = "✕";
@@ -2670,8 +2854,28 @@
     if (!res.ok) needsConnection(res);
   }
 
+  async function transferOwner(userId, username) {
+    const res = await sync.request("list:transfer_owner", { listId: activeListId, userId });
+    if (!res.ok) return needsConnection(res);
+    toast({ text: `הבעלות על הרשימה עברה ל${username}`, icon: "👑", ms: 3500 });
+  }
+
+  async function claimListOwnership() {
+    const res = await sync.request("list:claim_owner", { listId: activeListId });
+    if (!res.ok) {
+      if (res.error === "the owner is still active") showToast("הבעלים נכנס/ה לאפליקציה לאחרונה — בקשו להעביר אליכם את הבעלות", 4500);
+      else needsConnection(res);
+      return;
+    }
+    toast({ text: "עכשיו את/ה הבעלים של הרשימה", icon: "👑", ms: 3500 });
+  }
+
   function leaveList() {
-    showConfirm("לעזוב את הרשימה המשותפת? לא תוכלו לראות אותה יותר.", async () => {
+    const heir = isOwnList() && listInfo ? listInfo.members.find((m) => m.userId !== account.userId) : null;
+    const message = heir
+      ? `לעזוב את הרשימה? הבעלות תעבור ל${heir.username}, ולא תוכלו לראות אותה יותר.`
+      : "לעזוב את הרשימה המשותפת? לא תוכלו לראות אותה יותר.";
+    showConfirm(message, async () => {
       const listId = activeListId;
       const res = await sync.request("list:remove_member", { listId, userId: account.userId });
       if (!res.ok) {
@@ -2722,6 +2926,7 @@
     }
     lists.forEach((l) => LocalDB.remove(listCacheKey(l.listId)));
     [STORAGE_KEYS.account, STORAGE_KEYS.lists, STORAGE_KEYS.activeList, STORAGE_KEYS.adminSession].forEach(removeKey);
+    AccountStore.save(null);
     account = null;
     lists = [];
     activeListId = null;
@@ -2735,9 +2940,10 @@
   }
 
   function logout() {
-    const message = account && account.googleLinked
-      ? "להתנתק מהחשבון במכשיר הזה? תוכלו לחזור בכל רגע עם \"המשך עם Google\". הרשימה הנוכחית תישאר במכשיר."
-      : "להתנתק מהחשבון במכשיר הזה? כדי לחזור תצטרכו קוד חיבור ממכשיר אחר שמחובר לחשבון. אם זה המכשיר היחיד — לא תוכלו לחזור לחשבון. הרשימה הנוכחית תישאר במכשיר.";
+    const ways = account ? [account.googleLinked && '"המשך עם Google"', account.loginEmail && "האימייל והסיסמה"].filter(Boolean) : [];
+    const message = ways.length
+      ? `להתנתק מהחשבון במכשיר הזה? תוכלו לחזור בכל רגע עם ${ways.join(" או ")}. הרשימה הנוכחית תישאר במכשיר.`
+      : "⚠️ לחשבון הזה אין עדיין דרך התחברות (Google או אימייל). אם תתנתקו, תוכלו לחזור רק עם קוד ממכשיר אחר שמחובר אליו — ואם זה המכשיר היחיד, החשבון והרשימות המשותפות יאבדו. כדאי קודם לשמור את החשבון בפרופיל. להתנתק בכל זאת?";
     showConfirm(message, () => {
       closeSheet($.accountOverlay);
       unsubscribePush(account && account.token);
@@ -2778,9 +2984,10 @@
   }
 
   /*
-   * Opened an invite link without an account: create one quietly (a name can be set
-   * later in Profile) so the join needs no typing at all. The join itself runs as
-   * soon as the socket is online (processPendingJoin).
+   * Opened an invite link without an account: the sign-in page shows the invite, and
+   * signing in (or "join as a guest") joins the list. A guest account has a name only
+   * (it can be set later in Profile) and can be saved with Google or an email later.
+   * The join itself runs as soon as the socket is online (processPendingJoin).
    */
   const GUEST_NAME = "אורח/ת";
   async function joinAsNewUser() {
@@ -2789,7 +2996,7 @@
       await createAccount(GUEST_NAME, (text) => showToast(text, 60000));
       showToast("כמעט שם — מצטרפים לרשימה…", 60000);
     } catch (e) {
-      openWelcome("הוזמנת להצטרף לרשימת קניות משותפת! 🎉 לא הצלחנו להתחבר לשרת — נסו שוב:");
+      openWelcome("לא הצלחנו להתחבר לשרת. בדקו את החיבור ונסו שוב.", "main", { invite: true });
     }
   }
 
@@ -2836,8 +3043,9 @@
       renderConnPill();
     });
 
-    client.on("session", ({ user, lists: serverLists }) => {
+    client.on("session", ({ user, account: info, lists: serverLists }) => {
       applyUser(user);
+      applyAccountInfo(info);
       applyLists(serverLists);
       // A tapped notification for a list this device didn't know yet (e.g. just shared): one try, now.
       if (pendingOpenList && lists.some((l) => l.listId === pendingOpenList)) openListFromNotification(pendingOpenList);
@@ -2860,7 +3068,7 @@
       if (!items.length && before.length) offerRestore(list.listId, before);
     });
 
-    client.on("list:members", ({ listId, members, ownerId, name }) => {
+    client.on("list:members", ({ listId, members, ownerId, name, ownerInactive }) => {
       const meta = lists.find((l) => l.listId === listId);
       if (meta) {
         meta.memberCount = members.length;
@@ -2868,7 +3076,7 @@
         saveLists();
       }
       if (listId !== activeListId) return;
-      listInfo = { listId, ownerId, name, members };
+      listInfo = { listId, ownerId, name, members, ownerInactive: !!ownerInactive };
       saveItems();
       render();
       renderAccountUI();
@@ -2886,6 +3094,18 @@
         ms: 6000,
         remote: true,
         action: { label: "פתיחה", fn: () => { switchList(listId); openShop(); } },
+      });
+    });
+
+    // A list became mine: its owner handed it over, or left it.
+    client.on("list:owner_changed", ({ listId, reason, from } = {}) => {
+      const meta = lists.find((l) => l.listId === listId);
+      const name = (meta && meta.name) || "הרשימה המשותפת"; // not "X's list": X may be the previous owner
+      toast({
+        key: "owner:" + listId,
+        icon: "👑",
+        ms: 6000,
+        text: reason === "transferred" ? `${from || "הבעלים"} העביר/ה אליך את הבעלות על "${name}"` : `עכשיו את/ה הבעלים של "${name}"`,
       });
     });
 
@@ -2964,13 +3184,15 @@
     // (INVALID_TOKEN / USER_BANNED). Cold starts, timeouts and DB hiccups never get here:
     // the client stays in "connecting"/"waking" and keeps the account and outbox.
     client.on("auth_error", ({ code } = {}) => {
+      const couldSignIn = !!(account && (account.googleLinked || account.loginEmail));
       dropAccount();
       if (code === "USER_BANNED") {
         showToast("החשבון הזה הושבת. הרשימה נשמרה במכשיר.", 6000);
         return;
       }
-      showToast("החשבון לא נמצא בשרת. הרשימה נשמרה במכשיר — אפשר ליצור חשבון חדש.", 6000);
-      openWelcome("החשבון הקודם לא נמצא בשרת. צרו חשבון חדש כדי להמשיך לסנכרן — הפריטים שעל המסך יישמרו.");
+      openWelcome(couldSignIn
+        ? "המכשיר התנתק מהחשבון. התחברו שוב — כל הרשימות מחכות בחשבון. הפריטים שעל המסך נשמרו."
+        : "החשבון הקודם לא נמצא בשרת. התחברו או צרו חשבון כדי להמשיך לסנכרן — הפריטים שעל המסך נשמרו.");
     });
 
     client.setActiveList(activeListId);
@@ -3010,22 +3232,57 @@
     }
   }
 
-  /* ---------- Welcome / sign-up ---------- */
-  const WELCOME_DEFAULT = "צרו חשבון כדי לסנכרן את הרשימה בין מכשירים ולשתף אותה בזמן אמת עם בני הבית. הפריטים שכבר ברשימה יישמרו.";
+  /* ---------- Sign-up / sign-in page ----------
+   * One full-screen page with panels: "main" (Google, email, pairing code, no account),
+   * "email" (register / login tabs), "forgot" (a reset code by email) and "link" (the
+   * 6-digit pairing code). openWelcome(message, panel) keeps its old signature;
+   * "register" means the main panel.
+   */
+  const WELCOME_DEFAULT = "סנכרון בין מכשירים ורשימות משותפות עם בני הבית בזמן אמת. הפריטים שכבר ברשימה יישמרו.";
+  const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const MIN_PASSWORD = 8;
+  const AUTH_PANELS = { main: "registerPanel", email: "emailPanel", forgot: "forgotPanel", link: "linkPanel" };
+  const authConfig = { passwordReset: null }; // from /api/auth/config: can the server email reset codes?
+  let authPanel = "main";
+  let emailMode = "register"; // or "login"
+  let forgotEmail = "";
 
-  function openWelcome(message, panel = "register") {
-    $.welcomeText.textContent = message || WELCOME_DEFAULT;
-    setWelcomeStatus("");
-    $.registerPanel.classList.toggle("hidden", panel !== "register");
-    $.linkPanel.classList.toggle("hidden", panel !== "link");
+  function openWelcome(message, panel = "main", { invite } = {}) {
+    const inviting = invite !== undefined ? !!invite : !account && !!readJSON(STORAGE_KEYS.pendingJoin, null);
+    $.welcomeText.textContent = message != null ? message : inviting ? "" : WELCOME_DEFAULT;
+    $.authInvite.classList.toggle("hidden", !inviting);
+    $.welcomeOverlay.dataset.invite = inviting ? "1" : "";
+    $.skipWelcomeBtn.textContent = account ? "לא עכשיו" : inviting ? "הצטרפות כאורח/ת, בלי חשבון" : "המשך בלי חשבון";
     openSheet($.welcomeOverlay);
-    const google = panel === "register" && GoogleAuth.available();
-    $.welcomeOrDivider.classList.toggle("hidden", !google);
-    if (google) GoogleAuth.mount($.welcomeOverlay);
+    showAuthPanel(panel === "register" ? "main" : panel);
+    $.welcomeOverlay.querySelector(".auth-scroll").scrollTop = 0;
   }
   function closeWelcome() {
     closeSheet($.welcomeOverlay);
     writeJSON(STORAGE_KEYS.welcomeSeen, true);
+    setWelcomeStatus("");
+  }
+  function showAuthPanel(panel) {
+    authPanel = AUTH_PANELS[panel] ? panel : "main";
+    Object.entries(AUTH_PANELS).forEach(([key, id]) => $[id].classList.toggle("hidden", key !== authPanel));
+    $.authBackBtn.classList.toggle("hidden", authPanel === "main");
+    setWelcomeStatus("");
+    if (authPanel === "main") renderAuthGoogle();
+    if (authPanel === "email") setEmailMode(emailMode);
+  }
+  /* Android back / the page's back arrow: one step back, then close. */
+  function authBack() {
+    if (authPanel === "forgot") showAuthPanel("email");
+    else if (authPanel !== "main") showAuthPanel("main");
+    else closeWelcome();
+  }
+  function renderAuthGoogle() {
+    const google = GoogleAuth.available();
+    $.welcomeOrDivider.classList.toggle("hidden", !google);
+    // Without Google, signing up with an email is the main way in.
+    $.emailSignupBtn.classList.toggle("btn-primary", !google);
+    $.emailSignupBtn.classList.toggle("btn-soft", google);
+    if (google) GoogleAuth.mount($.registerPanel);
   }
   function setWelcomeStatus(text, isError) {
     $.welcomeStatus.textContent = text;
@@ -3033,7 +3290,150 @@
     $.welcomeStatus.classList.toggle("error", !!isError);
   }
   function setWelcomeBusy(busy) {
-    [$.registerBtn, $.linkDeviceBtn, $.welcomeNameInput, $.linkCodeInput].forEach((x) => { x.disabled = busy; });
+    $.welcomeOverlay.querySelectorAll(".auth-panel input, .auth-panel button").forEach((x) => { x.disabled = busy; });
+  }
+  function authFieldError(input, text) {
+    setWelcomeStatus(text, true);
+    input.focus();
+  }
+  const unreachableText = (e) => (e && e.name === "AbortError" ? "השרת לא הגיב. נסו שוב בעוד רגע." : "אין חיבור לשרת. בדקו את האינטרנט ונסו שוב.");
+
+  /* The account on this device has no email sign-in yet: "register" adds one to it (same lists). */
+  const addingEmailToAccount = () => !!account && !account.loginEmail;
+
+  function setEmailMode(mode) {
+    emailMode = mode === "login" ? "login" : "register";
+    const register = emailMode === "register";
+    const upgrading = register && addingEmailToAccount();
+    $.authTabRegister.classList.toggle("active", register);
+    $.authTabLogin.classList.toggle("active", !register);
+    $.authTabRegister.setAttribute("aria-selected", String(register));
+    $.authTabLogin.setAttribute("aria-selected", String(!register));
+    $.authTabRegister.textContent = upgrading ? "שמירת החשבון" : "הרשמה";
+    $.authNameField.classList.toggle("hidden", !register || upgrading);
+    $.authPasswordInput.setAttribute("autocomplete", register ? "new-password" : "current-password");
+    $.authPasswordHint.classList.toggle("hidden", !register);
+    $.registerBtn.textContent = !register ? "התחברות" : upgrading ? "שמירת החשבון" : "יצירת חשבון";
+    $.forgotBtn.classList.toggle("hidden", register);
+    setWelcomeStatus("");
+  }
+  function openEmailPanel(mode) {
+    setEmailMode(mode);
+    showAuthPanel("email");
+    const first = mode === "register" && !addingEmailToAccount() ? $.welcomeNameInput : $.authEmailInput;
+    setTimeout(() => first.focus(), 60);
+  }
+
+  function authErrorText(res) {
+    switch (res.body && res.body.code) {
+      case "INVALID_CREDENTIALS": return "האימייל או הסיסמה שגויים.";
+      case "EMAIL_TAKEN": return "לאימייל הזה כבר יש חשבון — התחברו אליו עם הסיסמה (או \"שכחתי סיסמה\").";
+      case "INVALID_EMAIL": return "כתובת האימייל לא תקינה.";
+      case "PASSWORD_TOO_SHORT": return `הסיסמה צריכה לפחות ${MIN_PASSWORD} תווים.`;
+      case "PASSWORD_TOO_LONG": return "הסיסמה ארוכה מדי (עד 128 תווים).";
+      case "NAME_REQUIRED": return "הזינו שם.";
+      case "INVALID_CODE": return "הקוד שגוי או שפג תוקפו. אפשר לשלוח קוד חדש.";
+      case "RESET_DISABLED": return "איפוס סיסמה במייל עוד לא הופעל.";
+      case "MAIL_FAILED": return "לא הצלחנו לשלוח את המייל. נסו שוב בעוד רגע.";
+      case "EMAIL_HAS_PASSWORD": return "לאימייל הזה כבר יש חשבון עם סיסמה. התחברו עם האימייל והסיסמה, ואחר כך תוכלו לחבר גם את Google מהפרופיל.";
+      case "GOOGLE_DISABLED": return "התחברות עם Google עדיין לא הוגדרה בשרת.";
+      case "GOOGLE_INVALID": return "Google לא אישר את ההתחברות. נסו שוב.";
+      case "RATE_LIMITED": return "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות.";
+      default: return res.status === 429 ? "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות." : "משהו השתבש. נסו שוב.";
+    }
+  }
+
+  /* POST to the auth API as this device (a guest account on it is merged into the account signed in to). */
+  function authPost(path, body, onWaking) {
+    const headers = { "Content-Type": "application/json" };
+    if (account) headers.Authorization = "Bearer " + account.token;
+    return backendFetch(path, { method: "POST", headers, body: JSON.stringify(body) }, onWaking);
+  }
+
+  async function submitEmailForm() {
+    const register = emailMode === "register";
+    const upgrading = register && addingEmailToAccount();
+    const name = $.welcomeNameInput.value.trim();
+    const email = $.authEmailInput.value.trim();
+    const password = $.authPasswordInput.value;
+    if (register && !upgrading && !name) return authFieldError($.welcomeNameInput, "איך לקרוא לך? הזינו שם");
+    if (!EMAIL_RE.test(email)) return authFieldError($.authEmailInput, "הזינו כתובת אימייל תקינה");
+    if (!password) return authFieldError($.authPasswordInput, "הזינו סיסמה");
+    if (register && password.length < MIN_PASSWORD) return authFieldError($.authPasswordInput, `הסיסמה צריכה לפחות ${MIN_PASSWORD} תווים`);
+    setWelcomeBusy(true);
+    setWelcomeStatus(!register ? "מתחברים…" : upgrading ? "שומרים את החשבון…" : "יוצרים חשבון…");
+    try {
+      const res = await authPost(register ? "/api/auth/register" : "/api/auth/login", register ? { name, email, password } : { email, password });
+      if (!res.ok) {
+        if (res.body.code === "EMAIL_TAKEN") setEmailMode("login"); // the email is right there: just sign in
+        setWelcomeStatus(authErrorText(res), true);
+        return;
+      }
+      $.authPasswordInput.value = "";
+      enterAuthAnswer(res.body, "email");
+    } catch (e) {
+      setWelcomeStatus(unreachableText(e), true);
+    } finally {
+      setWelcomeBusy(false);
+    }
+  }
+
+  /* Forgot password: email a 6-digit code, then set a new password with it (which also signs in). */
+  function openForgot() {
+    $.forgotEmailInput.value = $.authEmailInput.value.trim();
+    showAuthPanel("forgot");
+    showForgotStep(authConfig.passwordReset === false ? "nomail" : "email");
+  }
+  function showForgotStep(step) {
+    $.forgotStepEmail.classList.toggle("hidden", step !== "email");
+    $.forgotStepCode.classList.toggle("hidden", step !== "code");
+    $.forgotNoMail.classList.toggle("hidden", step !== "nomail");
+  }
+  async function sendResetCode() {
+    const email = $.forgotEmailInput.value.trim();
+    if (!EMAIL_RE.test(email)) return authFieldError($.forgotEmailInput, "הזינו כתובת אימייל תקינה");
+    setWelcomeBusy(true);
+    setWelcomeStatus("שולחים קוד…");
+    try {
+      const res = await authPost("/api/auth/password/forgot", { email });
+      if (res.body.code === "RESET_DISABLED") {
+        authConfig.passwordReset = false;
+        setWelcomeStatus("");
+        showForgotStep("nomail");
+        return;
+      }
+      if (!res.ok) return setWelcomeStatus(authErrorText(res), true);
+      forgotEmail = email;
+      $.forgotSentText.textContent = `אם יש חשבון עם ${email}, שלחנו אליו קוד בן 6 ספרות (תקף ל-15 דקות). כדאי לבדוק גם בתיקיית הספאם.`;
+      $.resetCodeInput.value = "";
+      $.resetPasswordInput.value = "";
+      showForgotStep("code");
+      setWelcomeStatus("");
+      setTimeout(() => $.resetCodeInput.focus(), 60);
+    } catch (e) {
+      setWelcomeStatus(unreachableText(e), true);
+    } finally {
+      setWelcomeBusy(false);
+    }
+  }
+  async function submitReset() {
+    const code = $.resetCodeInput.value.replace(/\D/g, "");
+    const password = $.resetPasswordInput.value;
+    if (code.length !== 6) return authFieldError($.resetCodeInput, "הזינו את 6 הספרות מהמייל");
+    if (password.length < MIN_PASSWORD) return authFieldError($.resetPasswordInput, `הסיסמה צריכה לפחות ${MIN_PASSWORD} תווים`);
+    setWelcomeBusy(true);
+    setWelcomeStatus("שומרים את הסיסמה…");
+    try {
+      const res = await authPost("/api/auth/password/reset", { email: forgotEmail, code, password });
+      if (!res.ok) return setWelcomeStatus(authErrorText(res), true);
+      $.resetPasswordInput.value = "";
+      $.authPasswordInput.value = "";
+      enterAuthAnswer(res.body, "reset");
+    } catch (e) {
+      setWelcomeStatus(unreachableText(e), true);
+    } finally {
+      setWelcomeBusy(false);
+    }
   }
 
   /*
@@ -3075,7 +3475,7 @@
     }
   }
 
-  /* Creates the account, moves this device's items into it and connects. Throws on failure. */
+  /* A guest account (name only, nothing to sign back in with): used to join an invite without signing up. Throws on failure. */
   async function createAccount(username, onWaking) {
     const res = await backendFetch("/api/register", {
       method: "POST",
@@ -3086,7 +3486,7 @@
     const { user, token, listId } = res.body;
 
     const localItems = items.slice();
-    account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false };
+    account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false, loginEmail: null, googleLinked: false };
     applyUser(user);
     lists = [{ listId, ownerId: user.userId, ownerName: user.username, name: null, memberCount: 1, remaining: 0 }];
     saveLists();
@@ -3106,30 +3506,11 @@
     return user;
   }
 
-  async function registerAccount() {
-    const username = $.welcomeNameInput.value.trim();
-    if (!username) {
-      setWelcomeStatus("הזינו שם", true);
-      return;
-    }
-    setWelcomeBusy(true);
-    setWelcomeStatus("יוצר חשבון…");
-    try {
-      const user = await createAccount(username);
-      closeWelcome();
-      showToast(`ברוכים הבאים, ${user.username}! 🎉`);
-    } catch (e) {
-      setWelcomeStatus(e.name === "AbortError" ? "השרת לא הגיב. נסו שוב בעוד רגע." : "יצירת החשבון נכשלה. בדקו את החיבור ונסו שוב.", true);
-    } finally {
-      setWelcomeBusy(false);
-    }
-  }
-
   /* New device: redeem the 6-digit code shown on a signed-in device (typed, or from a ?pair= link). */
   async function linkDevice(codeArg) {
     const code = String(codeArg || $.linkCodeInput.value).replace(/\D/g, "");
     if (code.length !== 6) {
-      setWelcomeStatus("הזינו את 6 הספרות שמופיעות במכשיר השני", true);
+      authFieldError($.linkCodeInput, "הזינו את 6 הספרות שמופיעות במכשיר השני");
       return;
     }
     setWelcomeBusy(true);
@@ -3150,27 +3531,10 @@
         return;
       }
       if (!res.ok) throw new Error("link failed");
-      const { token, user, lists: serverLists } = res.body;
-
-      // Keep this device's local-only list untouched under its own key.
-      account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false };
-      applyUser(user);
-      lists = serverLists;
-      saveLists();
-      setActiveList(ownListId());
-      loadListCache(activeListId);
-      rowRefs.forEach((ref) => ref.row.remove());
-      rowRefs.clear();
-
-      sync = startSync();
-      sync.start();
-      requestPersistentStorage();
-
       $.linkCodeInput.value = "";
-      closeWelcome();
-      render();
-      renderAccountUI();
-      showToast(`המכשיר מחובר — שלום ${user.username} ✓`);
+      // Pairing hands this device the other device's account; anything on this device stays in its local list.
+      if (account) await switchAccount(res.body);
+      else startSession(res.body, false);
     } catch (e) {
       setWelcomeStatus(e.name === "AbortError" ? "השרת לא הגיב. נסו שוב בעוד רגע." : "החיבור נכשל. בדקו את החיבור לאינטרנט ונסו שוב.", true);
     } finally {
@@ -3179,12 +3543,15 @@
   }
 
   /* ---------- Sign in with Google ----------
-   * Google Identity Services renders the button and hands back a signed ID token; the
-   * server verifies it and answers with this device's token for the linked account
-   * (server/auth.js). The client id comes from config.js, or from the server
-   * (GOOGLE_CLIENT_ID) and is then remembered.
-   * Not offered inside the Android app: Google blocks its web sign-in inside WebViews.
+   * On the web, Google Identity Services renders the button and hands back a signed ID
+   * token. In the Android app (where Google blocks its web sign-in), the local
+   * GoogleSignIn plugin asks Android's Credential Manager for the same kind of ID token,
+   * issued for the web client id. Either way the server verifies it and answers with
+   * this device's token for the linked account (server/auth.js). The client id comes
+   * from config.js, or from the server (GOOGLE_CLIENT_ID) and is then remembered.
    */
+  const G_LOGO = '<svg class="g-logo" viewBox="0 0 48 48" aria-hidden="true"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.2 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.3-.1-2.4-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 15.1 19 12 24 12c3.1 0 5.8 1.2 7.9 3.1l5.7-5.7C34 6.1 29.3 4 24 4 16.3 4 9.7 8.3 6.3 14.7z"/><path fill="#4CAF50" d="M24 44c5.2 0 9.9-2 13.4-5.2l-6.2-5.2C29.2 35.1 26.7 36 24 36c-5.2 0-9.6-3.3-11.3-7.9l-6.5 5C9.5 39.6 16.2 44 24 44z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-.8 2.2-2.2 4.2-4.1 5.6l6.2 5.2C37 39.2 44 34 44 24c0-1.3-.1-2.4-.4-3.5z"/></svg>';
+
   const GoogleAuth = (() => {
     const CLIENT_ID_KEY = "shoppingList.googleClientId.v1";
     const configured = (window.APP_CONFIG && window.APP_CONFIG.GOOGLE_CLIENT_ID) || "";
@@ -3193,28 +3560,27 @@
     let initialized = false;
     let busy = false;
 
-    const supported = () => !!BACKEND_URL && !Native.isApp;
+    const nativePlugin = () => (Native.isApp ? Native.plugin("GoogleSignIn") : null);
+    const supported = () => !!BACKEND_URL && (!Native.isApp || !!nativePlugin());
     const available = () => supported() && !!clientId;
 
-    /* Ask the server once per run whether Google sign-in is set up. */
+    /* Ask the server once per run whether Google sign-in and password-reset emails are set up. */
     let configAsked = false;
     function refreshConfig() {
-      if (!supported() || configured || configAsked) return;
+      if (!BACKEND_URL || configAsked) return;
       configAsked = true;
       fetch(BACKEND_URL + "/api/auth/config")
         .then((r) => (r.ok ? r.json() : null))
         .then((cfg) => {
           if (!cfg) return;
-          const next = cfg.googleClientId || "";
+          authConfig.passwordReset = cfg.passwordReset === true;
+          const next = configured || cfg.googleClientId || "";
           if (next === clientId) return;
           clientId = next;
           writeJSON(CLIENT_ID_KEY, clientId);
           initialized = false;
           renderProfile();
-          if (isOpen($.welcomeOverlay) && !$.registerPanel.classList.contains("hidden")) {
-            $.welcomeOrDivider.classList.toggle("hidden", !available());
-            mount($.welcomeOverlay);
-          }
+          if (isOpen($.welcomeOverlay) && authPanel === "main") renderAuthGoogle();
         })
         .catch(() => { configAsked = false; });
     }
@@ -3233,10 +3599,20 @@
       return gis;
     }
 
-    /* Render the Google button into every [data-google-slot] inside `root`. */
+    /* Show the Google button inside `root`: our own [data-google-native] button in the app, Google's in [data-google-slot] on the web. */
     async function mount(root) {
       if (!available()) return;
+      const natives = [...root.querySelectorAll("[data-google-native]")];
       const slots = [...root.querySelectorAll("[data-google-slot]")];
+      if (Native.isApp) {
+        slots.forEach((slot) => slot.classList.add("hidden"));
+        natives.forEach((btn) => {
+          if (!btn.firstChild) btn.innerHTML = G_LOGO + "<span>המשך עם Google</span>";
+          btn.classList.remove("hidden");
+        });
+        return;
+      }
+      natives.forEach((btn) => btn.classList.add("hidden"));
       slots.forEach((slot) => slot.classList.remove("hidden"));
       let id;
       try {
@@ -3278,7 +3654,27 @@
 
     function status(text, isError) {
       if (isOpen($.welcomeOverlay)) setWelcomeStatus(text, isError);
-      else if (text) showToast(text, isError ? 4000 : 60000);
+      else if (text) showToast(text, isError ? 5000 : 60000);
+    }
+
+    /* The app's button: Android shows its account picker and returns a Google ID token. */
+    async function signInNative() {
+      const plugin = nativePlugin();
+      if (!plugin || !clientId || busy) return;
+      let result;
+      try {
+        result = await plugin.signIn({ serverClientId: clientId });
+      } catch (e) {
+        const code = e && e.code;
+        if (code === "CANCELED") return;
+        console.warn("[google] native sign-in failed:", code, e && e.message);
+        const detail = e && e.message && e.message.length < 140 ? ` (${e.message})` : "";
+        status(code === "NO_CREDENTIAL"
+          ? "לא נמצא חשבון Google בטלפון. הוסיפו חשבון בהגדרות הטלפון, או הירשמו עם אימייל."
+          : "ההתחברות עם Google לא הצליחה. נסו שוב, או הירשמו עם אימייל." + detail, true);
+        return;
+      }
+      if (result && result.idToken) onCredential({ credential: result.idToken });
     }
 
     async function onCredential(response) {
@@ -3286,22 +3682,19 @@
       busy = true;
       status("מתחברים עם Google…");
       try {
-        const headers = { "Content-Type": "application/json" };
-        if (account) headers.Authorization = "Bearer " + account.token;
-        const res = await backendFetch("/api/auth/google", {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ credential: response.credential }),
-        }, (text) => status(text));
+        const res = await authPost("/api/auth/google", { credential: response.credential }, (text) => status(text));
         if (!res.ok) {
-          const text = res.status === 429 ? "יותר מדי ניסיונות. נסו שוב בעוד כמה דקות."
-            : res.body.code === "GOOGLE_DISABLED" ? "התחברות עם Google עדיין לא הוגדרה בשרת."
-            : res.body.code === "GOOGLE_INVALID" ? "Google לא אישר את ההתחברות. נסו שוב."
-            : "ההתחברות נכשלה. נסו שוב.";
-          status(text, true);
+          if (res.body.code === "EMAIL_HAS_PASSWORD") {
+            // That email already signs in with a password: sign in with it (Google can be linked afterwards).
+            if (!isOpen($.welcomeOverlay)) openWelcome("");
+            openEmailPanel("login");
+            setWelcomeStatus(authErrorText(res), true);
+            return;
+          }
+          status(authErrorText(res), true);
           return;
         }
-        enterGoogleAccount(res.body);
+        enterAuthAnswer(res.body, "google");
       } catch (e) {
         status("השרת לא הגיב. נסו שוב בעוד רגע.", true);
       } finally {
@@ -3312,62 +3705,75 @@
     function signedOut() {
       // Don't let Google silently pick the same account right after an explicit sign-out.
       if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+      const plugin = nativePlugin();
+      if (plugin && plugin.signOut) Promise.resolve(plugin.signOut()).catch(() => {});
     }
 
-    return { available, mount, refreshConfig, signedOut };
+    return { available, mount, refreshConfig, signedOut, signInNative };
   })();
 
-  /*
-   * Apply a Google sign-in answer: { token, user, email, lists, created, merged }.
-   * Same token as before = this device's account was linked (or merged into the Google
-   * account): keep everything, just refresh. Otherwise the device enters that account,
-   * like pairing does; a brand-new account gets this device's local items uploaded.
-   */
-  function enterGoogleAccount(answer) {
-    const { token, user, email, lists: serverLists, merged } = answer;
-    if (account && account.token === token) {
-      account.email = email || account.email || null;
-      applyUser(user);
-      applyLists(serverLists);
-      if (isOpen($.welcomeOverlay)) closeWelcome();
-      renderProfile();
-      toast(merged
-        ? { text: "החשבון שוחזר — כל הרשימות חזרו", icon: "🎉", ms: 4500 }
-        : { text: "החשבון מחובר ל-Google. מעכשיו הוא לא ילך לאיבוד", icon: "🛡️", ms: 4000 });
-      requestPersistentStorage();
-      return;
-    }
-
-    if (account) {
-      switchGoogleAccount(answer);
-      return;
-    }
-    startGoogleSession(answer, true);
+  /* The sign-in methods of this device's account, from the server (session, sign-in answers). */
+  function applyAccountInfo(info) {
+    if (!account || !info) return;
+    account.loginEmail = info.loginEmail || null;
+    account.hasPassword = !!info.hasPassword;
+    account.googleLinked = !!info.googleLinked;
+    account.email = info.googleEmail || null;
+    saveAccount();
   }
 
   /*
-   * This device was on an account linked to a different Google account: the person is
-   * switching accounts. Send what's still queued first; if that's impossible (offline),
-   * ask before dropping it. The old account's items are not carried into the new one —
-   * it may be someone else's family list.
+   * Apply a sign-in answer: { token, user, account, lists, created, merged, upgraded }.
+   * Same token as before = this device's account was kept (Google linked, email added)
+   * or its guest account was merged into the one signed in to: just refresh. Otherwise
+   * the device enters that account, like pairing; a brand-new account takes over this
+   * device's items.
    */
-  async function switchGoogleAccount(answer) {
+  function enterAuthAnswer(answer, via) {
+    const { token, user, lists: serverLists, merged, upgraded } = answer;
+    if (account && account.token === token) {
+      applyUser(user);
+      applyAccountInfo(answer.account);
+      applyLists(serverLists);
+      if (isOpen($.welcomeOverlay)) closeWelcome();
+      renderProfile();
+      toast(merged ? { text: `ברוך שובך, ${user.username}! כל הרשימות כאן`, icon: "🎉", ms: 4500 }
+        : via === "google" ? { text: "החשבון מחובר ל-Google. מעכשיו הוא לא ילך לאיבוד", icon: "🛡️", ms: 4000 }
+        : upgraded ? { text: "החשבון נשמר — אפשר להתחבר עם האימייל והסיסמה מכל מכשיר", icon: "🛡️", ms: 4500 }
+        : { text: "החשבון מחובר ✓", ms: 2500 });
+      afterSignIn();
+      return;
+    }
+    if (account) {
+      switchAccount(answer);
+      return;
+    }
+    startSession(answer, true);
+  }
+
+  /*
+   * This device was on another account: the person is switching accounts. Send what's
+   * still queued first; if that's impossible (offline), ask before dropping it. The old
+   * account's items are not carried into the new one — it may be someone else's list.
+   */
+  async function switchAccount(answer) {
     if (sync && sync.pendingCount) await sync.flush();
     const unsent = sync ? sync.pendingCount : 0;
     const go = () => {
       dropAccount();
-      startGoogleSession(answer, false);
+      startSession(answer, false);
     };
     if (!unsent) return go();
     if (isOpen($.welcomeOverlay)) closeWelcome();
     showConfirm(`בחשבון "${account.username}" יש ${unsent} שינויים שעוד לא נשלחו לשרת, והם יימחקו אם תחליפו חשבון עכשיו. להחליף בכל זאת?`, go);
   }
 
-  /* Enter the account from a Google sign-in answer on a device that has no account now. */
-  function startGoogleSession({ token, user, email, lists: serverLists, created }, carryLocalItems) {
+  /* Enter the account from a sign-in answer on a device that has no account now. */
+  function startSession({ token, user, account: info, lists: serverLists, created }, carryLocalItems) {
     const localItems = carryLocalItems ? items.slice() : [];
-    account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false, email: email || null };
+    account = { userId: user.userId, username: user.username, token, role: "user", isAdmin: false };
     applyUser(user);
+    applyAccountInfo(info);
     lists = serverLists;
     saveLists();
     setActiveList(ownListId());
@@ -3386,13 +3792,19 @@
       loadListCache(activeListId); // existing account: its lists come from the server; local-only items stay put
     }
     sync.start();
-    writeJSON(STORAGE_KEYS.welcomeSeen, true);
-    requestPersistentStorage();
     if (isOpen($.welcomeOverlay)) closeWelcome();
     render();
     renderAccountUI();
     renderProfile();
     showToast(created ? `ברוכים הבאים, ${user.username}! 🎉` : `ברוך שובך, ${user.username} ✓`);
+    afterSignIn();
+  }
+
+  function afterSignIn() {
+    writeJSON(STORAGE_KEYS.welcomeSeen, true);
+    requestPersistentStorage();
+    processPendingJoin(); // an invite opened before signing in (runs now if online, else on connect)
+    suggestNotifications(2500);
   }
 
   /* Queue every item on screen for upload to `listId` (a new account taking over the device's list). */
@@ -3612,6 +4024,8 @@
     showConfirm("ליצור קישור הזמנה חדש? הקישור הקודם יפסיק לעבוד (מי שכבר הצטרף יישאר).", () => loadInviteCode(true));
   });
   $.leaveListBtn.addEventListener("click", leaveList);
+  $.ownerLeaveBtn.addEventListener("click", leaveList);
+  $.claimOwnerBtn.addEventListener("click", claimListOwnership);
   $.deleteListBtn.addEventListener("click", deleteList);
   $.saveUsernameBtn.addEventListener("click", saveUsername);
   $.usernameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") saveUsername(); });
@@ -3663,32 +4077,124 @@
   if (Native.isApp && appPlugin) {
     appPlugin.addListener("backButton", () => {
       const open = Array.from(document.querySelectorAll(".modal-overlay")).reverse().find(isOpen);
-      if (open === $.welcomeOverlay) closeWelcome();
+      if (isOpen($.welcomeOverlay)) authBack(); // the sign-in page sits above every sheet
       else if (open) open.click(); // every other sheet closes on a backdrop click
       else if (activeTab === "lists") leaveShop();
       else if (activeTab !== "home") switchTab("home");
       else appPlugin.exitApp();
     });
+    // Invite / pairing links opened in the app (warm start; a cold start is read in boot()).
+    appPlugin.addListener("appUrlOpen", ({ url } = {}) => handleAppLink(url));
   }
 
-  // Welcome
+  /*
+   * A link the app was opened with: shoppinglist://join?code=…, shoppinglist://pair?code=…
+   * (offered by join/index.html on Android), or the web app's own ?join= / ?pair= links.
+   * Handled like the same link on the web. Links that arrive before boot wait for it.
+   */
+  let booted = false;
+  let earlyAppLink = null;
+  let lastAppLink = { url: "", at: 0 };
+  function handleAppLink(url) {
+    if (!url) return;
+    if (!booted) {
+      earlyAppLink = url;
+      return;
+    }
+    if (url === lastAppLink.url && Date.now() - lastAppLink.at < 10000) return; // the same launch, reported twice
+    lastAppLink = { url, at: Date.now() };
+    let parsed;
+    try { parsed = new URL(url); } catch (e) { return; }
+    const params = parsed.searchParams;
+    const kind = parsed.protocol === "shoppinglist:" ? parsed.host
+      : params.has("pair") ? "pair"
+      : params.has("join") || /\/join\/?$/.test(parsed.pathname) ? "join" : "";
+    if (!BACKEND_URL) return;
+    if (kind === "join") {
+      const code = (params.get("code") || params.get("join") || "").replace(/[^A-Za-z0-9-]/g, "");
+      if (!code) return;
+      writeJSON(STORAGE_KEYS.pendingJoin, code);
+      if (account) {
+        showToast("מצטרפים לרשימה המשותפת…", 8000);
+        processPendingJoin();
+      } else {
+        openWelcome(null, "main", { invite: true });
+      }
+    } else if (kind === "pair") {
+      const code = (params.get("pair") || params.get("code") || "").replace(/\D/g, "");
+      if (code.length !== 6) return;
+      if (account) {
+        showToast("המכשיר הזה כבר מחובר לחשבון ✓", 3500);
+        return;
+      }
+      openWelcome("מחברים את המכשיר לחשבון שלכם…", "link");
+      $.linkCodeInput.value = code;
+      linkDevice(code);
+    }
+  }
+
+  // Profile: saving the account, sign-in methods, password, test push, deletion
+  $.saveWithEmailBtn.addEventListener("click", openAddEmail);
+  $.addPasswordBtn.addEventListener("click", openAddEmail);
+  $.changePasswordBtn.addEventListener("click", openChangePassword);
+  wireSheet($.passwordOverlay, $.closePasswordBtn);
+  $.passwordForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    changePassword();
+  });
+  $.notifyTestBtn.addEventListener("click", sendTestNotification);
+  $.deleteAccountBtn.addEventListener("click", deleteOwnAccount);
+
+  // Sign-in page
   $.closeWelcomeBtn.addEventListener("click", closeWelcome);
-  $.skipWelcomeBtn.addEventListener("click", closeWelcome);
-  $.registerBtn.addEventListener("click", registerAccount);
-  $.welcomeNameInput.addEventListener("keydown", (e) => { if (e.key === "Enter") registerAccount(); });
+  $.authBackBtn.addEventListener("click", authBack);
+  $.skipWelcomeBtn.addEventListener("click", () => {
+    const inviteAsGuest = !account && $.welcomeOverlay.dataset.invite === "1" && readJSON(STORAGE_KEYS.pendingJoin, null);
+    closeWelcome();
+    if (inviteAsGuest) joinAsNewUser();
+  });
+  $.emailSignupBtn.addEventListener("click", () => openEmailPanel("register"));
+  $.emailLoginBtn.addEventListener("click", () => openEmailPanel("login"));
+  $.authTabRegister.addEventListener("click", () => setEmailMode("register"));
+  $.authTabLogin.addEventListener("click", () => setEmailMode("login"));
+  $.emailForm.addEventListener("submit", (e) => {
+    e.preventDefault();
+    submitEmailForm();
+  });
+  $.forgotBtn.addEventListener("click", openForgot);
+  $.forgotSendBtn.addEventListener("click", sendResetCode);
+  $.forgotEmailInput.addEventListener("keydown", (e) => { if (e.key === "Enter") sendResetCode(); });
+  $.resetSubmitBtn.addEventListener("click", submitReset);
+  $.resetPasswordInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submitReset(); });
+  $.forgotResendBtn.addEventListener("click", () => {
+    setWelcomeStatus("");
+    showForgotStep("email");
+  });
+  $.showLinkPanelBtn.addEventListener("click", () => {
+    showAuthPanel("link");
+    setTimeout(() => $.linkCodeInput.focus(), 60);
+  });
   $.linkCodeInput.addEventListener("keydown", (e) => { if (e.key === "Enter") linkDevice(); });
   $.linkDeviceBtn.addEventListener("click", () => linkDevice());
-  $.showLinkPanelBtn.addEventListener("click", () => {
-    setWelcomeStatus("");
-    $.registerPanel.classList.add("hidden");
-    $.linkPanel.classList.remove("hidden");
-    $.linkCodeInput.focus();
+  // Show / hide a password field.
+  document.addEventListener("click", (e) => {
+    const toggle = e.target.closest("[data-pw-toggle]");
+    if (toggle) {
+      const input = el(toggle.dataset.pwToggle);
+      const show = input.type === "password";
+      input.type = show ? "text" : "password";
+      toggle.setAttribute("aria-pressed", String(show));
+      toggle.setAttribute("aria-label", show ? "הסתרת הסיסמה" : "הצגת הסיסמה");
+      return;
+    }
+    if (e.target.closest("[data-google-native]")) GoogleAuth.signInNative();
   });
-  $.showRegisterPanelBtn.addEventListener("click", () => {
-    setWelcomeStatus("");
-    $.linkPanel.classList.add("hidden");
-    $.registerPanel.classList.remove("hidden");
-  });
+  // Privacy page: in the app, open the public page in the system browser.
+  [el("privacyLink"), $.profilePrivacyLink].forEach((link) => link.addEventListener("click", (e) => {
+    if (!Native.isApp || !PUBLIC_URL) return;
+    e.preventDefault();
+    openExternalUrl(PUBLIC_URL + "privacy.html");
+  }));
 
   /* ---------- AI Fridge Vision ---------- */
   function openFridgeVision() {
@@ -3765,7 +4271,7 @@
       $.linkCodeInput.value = pendingPair;
       linkDevice(pendingPair);
     } else if (hasInvite) {
-      joinAsNewUser();
+      openWelcome(null, "main", { invite: true });
     } else if (BACKEND_URL && !readJSON(STORAGE_KEYS.welcomeSeen, false)) {
       openWelcome();
     }
@@ -3782,6 +4288,12 @@
     if (account) {
       requestPersistentStorage();
       maybeHintIosHomeScreen();
+    }
+
+    booted = true;
+    if (earlyAppLink) handleAppLink(earlyAppLink);
+    if (Native.isApp && appPlugin && appPlugin.getLaunchUrl) {
+      Promise.resolve(appPlugin.getLaunchUrl()).then((r) => r && handleAppLink(r.url)).catch(() => {});
     }
   }
 
@@ -3822,5 +4334,5 @@
     }), 4000);
   }
 
-  LocalDB.ready.then(boot, boot);
+  Promise.all([LocalDB.ready.catch(() => {}), AccountStore.restore()]).then(boot, boot);
 })();

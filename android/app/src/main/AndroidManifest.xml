@@ -24,6 +24,16 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- Invite and pairing links opened in the app: shoppinglist://join?code=… and shoppinglist://pair?code=…
+                 (join/index.html offers them on Android, so an invite opens here instead of in the browser). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="shoppinglist" android:host="join" />
+                <data android:scheme="shoppinglist" android:host="pair" />
+            </intent-filter>
+
         </activity>
 
         <provider

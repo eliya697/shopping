@@ -35,3 +35,10 @@ services:
       # AI assistant tab (Google Gemini). Optional: without it the tab says it's not configured.
       - key: GEMINI_API_KEY
         sync: false
+      # "Forgot password" emails through Brevo's HTTP API (Render's free plan blocks SMTP). Optional.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+      - key: MAIL_FROM_NAME
+        sync: false

@@ -97,6 +97,13 @@ const SCHEMA = [
     created_at  INTEGER NOT NULL
   )`,
   "CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id)",
+  /* "Forgot password": one live 6-digit code per email (only a hash of it is stored). */
+  `CREATE TABLE IF NOT EXISTS password_resets (
+    email       TEXT PRIMARY KEY,
+    code_hash   TEXT NOT NULL,
+    expires_at  INTEGER NOT NULL,
+    attempts    INTEGER NOT NULL DEFAULT 0
+  )`,
 ];
 
 async function columnsOf(table) {
@@ -124,7 +131,12 @@ async function migrate() {
   // Google account linked by POST /api/auth/google: its stable id ("sub") and profile picture.
   if (!userCols.has("google_sub")) steps.push("ALTER TABLE users ADD COLUMN google_sub TEXT");
   if (!userCols.has("avatar_url")) steps.push("ALTER TABLE users ADD COLUMN avatar_url TEXT");
+  // Email + password sign-in. login_email is what the person typed (not verified, so it
+  // never grants a role — that's `email`); password_hash is scrypt (see auth.js).
+  if (!userCols.has("login_email")) steps.push("ALTER TABLE users ADD COLUMN login_email TEXT");
+  if (!userCols.has("password_hash")) steps.push("ALTER TABLE users ADD COLUMN password_hash TEXT");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)");
+  steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_login_email ON users(login_email)");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_lists_share_code ON lists(share_code)");
   steps.push("CREATE INDEX IF NOT EXISTS idx_items_completed ON items(is_completed, updated_at)");
   steps.push("CREATE INDEX IF NOT EXISTS idx_lists_owner ON lists(owner_id)");
@@ -216,7 +228,7 @@ const SQL = {
   insertMember: "INSERT OR IGNORE INTO list_members (list_id, user_id, joined_at) VALUES (?, ?, ?)",
   listById: "SELECT list_id, owner_id, name, share_code, created_at FROM lists WHERE list_id = ?",
   membersOf: `
-    SELECT u.user_id, u.username FROM list_members m
+    SELECT u.user_id, u.username, COALESCE(u.last_seen_at, u.created_at) AS seen_at FROM list_members m
     JOIN users u ON u.user_id = m.user_id
     WHERE m.list_id = ? ORDER BY m.joined_at`,
   itemById: "SELECT * FROM items WHERE item_id = ? AND list_id = ?",
@@ -311,6 +323,62 @@ async function issueDeviceToken(userId) {
   return token;
 }
 
+/* ---------- Email + password sign-in ---------- */
+const normalizeLoginEmail = (email) => String(email || "").trim().toLowerCase();
+
+/* { user, passwordHash } of the account that signs in with this email, or null. */
+async function findPasswordAccount(email) {
+  const row = await get(`SELECT ${USER_COLS}, password_hash FROM users WHERE login_email = ?`, [normalizeLoginEmail(email)]);
+  return row ? { user: toUser(row), passwordHash: row.password_hash || null } : null;
+}
+
+/*
+ * Taken: another account signs in with this email, or carries it as its verified (Google)
+ * email. `exceptUserId`: the account asking, which may add its own Google email as a sign-in.
+ */
+async function emailInUse(email, exceptUserId = "") {
+  const clean = normalizeLoginEmail(email);
+  return !!(await get(`SELECT 1 AS x FROM users WHERE (login_email = ? OR (${EMAIL_MATCH})) AND user_id <> ? LIMIT 1`,
+    [clean, clean, exceptUserId || ""]));
+}
+
+/* Gives an account an email + password sign-in. False when another account already signs in with that email. */
+async function setPasswordLogin(userId, email, passwordHash) {
+  try {
+    return (await run("UPDATE users SET login_email = ?, password_hash = ? WHERE user_id = ?",
+      [normalizeLoginEmail(email), passwordHash, userId])) > 0;
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return false;
+    throw e;
+  }
+}
+const setPasswordHash = (userId, passwordHash) => run("UPDATE users SET password_hash = ? WHERE user_id = ?", [passwordHash, userId]);
+const getPasswordHash = async (userId) => (await get("SELECT password_hash FROM users WHERE user_id = ?", [userId]))?.password_hash || null;
+
+/* How this account can sign in. Only for the account's own devices — never sent to other list members. */
+async function getAccountInfo(userId) {
+  const r = await get("SELECT login_email, password_hash, google_sub, email FROM users WHERE user_id = ?", [userId]);
+  if (!r) return null;
+  return {
+    loginEmail: r.login_email || null,
+    hasPassword: !!r.password_hash,
+    googleLinked: !!r.google_sub,
+    googleEmail: r.google_sub ? r.email || null : null,
+  };
+}
+
+/* "Forgot password" codes: only a hash is stored, one live code per email. */
+const saveResetCode = (email, codeHash, expiresAt) => run(
+  `INSERT INTO password_resets (email, code_hash, expires_at, attempts) VALUES (?, ?, ?, 0)
+   ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
+  [normalizeLoginEmail(email), codeHash, expiresAt]);
+async function getResetCode(email) {
+  const r = await get("SELECT code_hash, expires_at, attempts FROM password_resets WHERE email = ?", [normalizeLoginEmail(email)]);
+  return r ? { codeHash: r.code_hash, expiresAt: Number(r.expires_at), attempts: Number(r.attempts) } : null;
+}
+const bumpResetAttempts = (email) => run("UPDATE password_resets SET attempts = attempts + 1 WHERE email = ?", [normalizeLoginEmail(email)]);
+const deleteResetCode = (email) => run("DELETE FROM password_resets WHERE email = ?", [normalizeLoginEmail(email)]);
+
 /*
  * Folds account `fromId` into `intoId`, atomically:
  *   - every device token of `from` becomes a token of `into` (no device is signed out;
@@ -322,7 +390,7 @@ async function issueDeviceToken(userId) {
  */
 async function mergeAccounts(fromId, intoId) {
   if (!fromId || !intoId || fromId === intoId) return null;
-  const fromRow = await get("SELECT google_sub, avatar_url FROM users WHERE user_id = ?", [fromId]);
+  const fromRow = await get("SELECT google_sub, avatar_url, login_email, password_hash FROM users WHERE user_id = ?", [fromId]);
   const [from, into] = await Promise.all([findUserById(fromId), findUserById(intoId)]);
   if (!from || !into || !fromRow) return null;
 
@@ -356,6 +424,11 @@ async function mergeAccounts(fromId, intoId) {
     // A Google account linked only to `from` now signs in as `into` (deleted row first: google_sub is unique).
     q("UPDATE users SET google_sub = ?, avatar_url = COALESCE(avatar_url, ?) WHERE user_id = ? AND google_sub IS NULL",
       [fromRow.google_sub, fromRow.avatar_url, intoId]),
+    // Same for an email + password sign-in that only `from` had.
+    ...(fromRow.login_email
+      ? [q("UPDATE users SET login_email = ?, password_hash = ? WHERE user_id = ? AND login_email IS NULL",
+        [fromRow.login_email, fromRow.password_hash, intoId])]
+      : []),
   ]);
   return { from, into: await findUserById(intoId), touchedLists: touched, droppedLists: emptySolo };
 }
@@ -363,16 +436,38 @@ const renameUser = (userId, username) => run("UPDATE users SET username = ? WHER
 const touchUser = (userId) => run("UPDATE users SET last_seen_at = ? WHERE user_id = ?", [Date.now(), userId]);
 
 /* ---------- Lists ---------- */
+/*
+ * A list whose owner hasn't opened the app for this long can be taken over by another
+ * member (list:claim_owner). Typically the owner lost their phone's storage and is now
+ * on a new account, so nobody could manage the shared list anymore.
+ */
+const OWNER_INACTIVE_MS = 7 * 24 * 60 * 60 * 1000;
+
 async function getList(listId) {
   const [listRes, membersRes] = await readBatch([q(SQL.listById, [listId]), q(SQL.membersOf, [listId])]);
   const row = listRes.rows[0];
   if (!row) return null;
+  const owner = membersRes.rows.find((m) => m.user_id === row.owner_id);
   return {
     listId: row.list_id,
     ownerId: row.owner_id,
     name: row.name,
+    // Only a yes/no leaves the server, not when anyone was last seen.
+    ownerInactive: !owner || Date.now() - Number(owner.seen_at || 0) > OWNER_INACTIVE_MS,
     members: membersRes.rows.map((m) => ({ userId: m.user_id, username: m.username })),
   };
+}
+
+/* Makes `userId` (already a member) the list's owner. */
+const setListOwner = async (listId, userId) =>
+  (await run("UPDATE lists SET owner_id = ? WHERE list_id = ? AND EXISTS (SELECT 1 FROM list_members WHERE list_id = ? AND user_id = ?)",
+    [userId, listId, listId, userId])) > 0;
+
+/* The member who has been on the list longest, other than `exceptUserId` (the next owner when the owner leaves). */
+async function nextOwnerCandidate(listId, exceptUserId) {
+  const row = await get("SELECT user_id FROM list_members WHERE list_id = ? AND user_id <> ? ORDER BY joined_at LIMIT 1",
+    [listId, exceptUserId]);
+  return row ? row.user_id : null;
 }
 
 async function getListsForUser(userId) {
@@ -560,7 +655,7 @@ async function adminStats() {
 
 async function adminListUsers() {
   const [users, memberships] = await readBatch([
-    "SELECT user_id, username, created_at, last_seen_at, email FROM users ORDER BY COALESCE(last_seen_at, created_at) DESC",
+    "SELECT user_id, username, created_at, last_seen_at, email, google_sub, login_email FROM users ORDER BY COALESCE(last_seen_at, created_at) DESC",
     "SELECT user_id, list_id FROM list_members ORDER BY joined_at",
   ]);
   const byUser = new Map();
@@ -574,6 +669,8 @@ async function adminListUsers() {
     createdAt: u.created_at,
     lastSeenAt: u.last_seen_at,
     role: roleForEmail(u.email).role,
+    // How the account signs in, so the dashboard can tell a recoverable account from a lost one.
+    signIn: [u.google_sub ? "google" : null, u.login_email ? "email" : null].filter(Boolean),
     listIds: byUser.get(u.user_id) || [],
   }));
 }
@@ -628,6 +725,37 @@ async function adminDeleteUser(userId) {
   return { user, deletedLists: affected, leftLists: memberOf };
 }
 
+/*
+ * The person deletes their own account. Unlike the admin deletion above, a list they
+ * share with others is not deleted: it passes to the member who joined it first. Lists
+ * only they use are deleted. Returns { user, deletedLists: [ids], leftLists: [ids] }.
+ */
+async function deleteAccount(userId) {
+  const user = await findUserById(userId);
+  if (!user) return null;
+  const owned = await all(`
+    SELECT l.list_id,
+           (SELECT m.user_id FROM list_members m WHERE m.list_id = l.list_id AND m.user_id <> ? ORDER BY m.joined_at LIMIT 1) AS heir
+      FROM lists l WHERE l.owner_id = ?`, [userId, userId]);
+  const deletedLists = owned.filter((r) => !r.heir).map((r) => r.list_id);
+  const handedOver = owned.filter((r) => r.heir);
+  const leftLists = (await all("SELECT list_id FROM list_members WHERE user_id = ?", [userId]))
+    .map((r) => r.list_id)
+    .filter((id) => !deletedLists.includes(id));
+  const login = await get("SELECT login_email FROM users WHERE user_id = ?", [userId]);
+
+  await writeBatch([
+    ...deletedLists.flatMap(deleteListStmts),
+    ...handedOver.map((r) => q("UPDATE lists SET owner_id = ? WHERE list_id = ?", [r.heir, r.list_id])),
+    q("DELETE FROM list_members WHERE user_id = ?", [userId]),
+    q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
+    q("DELETE FROM push_subscriptions WHERE user_id = ?", [userId]),
+    ...(login && login.login_email ? [q("DELETE FROM password_resets WHERE email = ?", [login.login_email])] : []),
+    q("DELETE FROM users WHERE user_id = ?", [userId]),
+  ]);
+  return { user, deletedLists, leftLists };
+}
+
 /* Returns the deleted list (with its former members) or null. */
 async function adminDeleteList(listId) {
   const list = await getList(listId);
@@ -658,7 +786,7 @@ async function findAbandonedAccounts(olderThanMs, limit = 500) {
   const rows = await all(`
     SELECT u.user_id FROM users u
      WHERE COALESCE(u.last_seen_at, u.created_at) < ?
-       AND u.google_sub IS NULL AND u.email IS NULL
+       AND u.google_sub IS NULL AND u.email IS NULL AND u.login_email IS NULL
        AND NOT EXISTS (SELECT 1 FROM lists l JOIN items i ON i.list_id = l.list_id WHERE l.owner_id = u.user_id)
        AND NOT EXISTS (SELECT 1 FROM list_members m JOIN list_members o ON o.list_id = m.list_id AND o.user_id <> m.user_id
                         WHERE m.user_id = u.user_id)
@@ -709,6 +837,20 @@ module.exports = {
   setVerifiedEmail,
   linkGoogle,
   issueDeviceToken,
+  findPasswordAccount,
+  emailInUse,
+  setPasswordLogin,
+  setPasswordHash,
+  getPasswordHash,
+  getAccountInfo,
+  saveResetCode,
+  getResetCode,
+  bumpResetAttempts,
+  deleteResetCode,
+  deleteAccount,
+  setListOwner,
+  nextOwnerCandidate,
+  OWNER_INACTIVE_MS,
   savePushSubscription,
   deletePushSubscription,
   pushSubscriptionsFor,

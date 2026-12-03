@@ -218,7 +218,7 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
       if (!(await store.addMember(listId, me.userId))) return { listId, already: true };
 
       const list = await store.getList(listId);
-      io.to(listRoom(listId)).emit("list:member_joined", { listId, user: me });
+      io.to(listRoom(listId)).emit("list:member_joined", { listId, user: { userId: me.userId, username: me.username } });
       notifier.memberJoined(listId, me);
       await pushMembers(listId);
       await pushLists(...list.members.map((m) => m.userId));
@@ -245,20 +245,60 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
       return { member: target };
     });
 
-    /* Owner removes someone, or a member leaves a list shared with them. */
+    /*
+     * Owner removes someone, or a member leaves a list shared with them. The owner can
+     * leave too when others remain: the list passes to the member who joined first.
+     */
     on("list:remove_member", async (payload) => {
       const listId = await memberListId(payload);
       const list = await store.getList(listId);
       const targetId = typeof payload.userId === "string" ? payload.userId : "";
-      if (targetId === list.ownerId) fail("the owner cannot leave their own list");
       if (targetId !== me.userId && list.ownerId !== me.userId) fail("only the owner can remove members");
       if (targetId === me.userId && (await store.membershipCount(me.userId)) <= 1) fail("cannot leave your only list");
+      let newOwnerId = null;
+      if (targetId === list.ownerId) {
+        newOwnerId = await store.nextOwnerCandidate(listId, targetId);
+        if (!newOwnerId) fail("the owner cannot leave their own list");
+        await store.setListOwner(listId, newOwnerId);
+      }
       if (!(await store.removeMember(listId, targetId))) fail("user is not a member");
 
       evict(listId, targetId, targetId === me.userId ? "left" : "removed");
+      if (newOwnerId) io.to(userRoom(newOwnerId)).emit("list:owner_changed", { listId, ownerId: newOwnerId, reason: "left" });
       await ensureHasList(targetId);
       await pushLists(...list.members.map((m) => m.userId));
       await pushMembers(listId);
+      return newOwnerId ? { newOwnerId } : {};
+    });
+
+    /* The owner hands the list to another member. */
+    on("list:transfer_owner", async (payload) => {
+      const list = await ownedList(payload);
+      const targetId = typeof payload.userId === "string" ? payload.userId : "";
+      if (targetId === me.userId) fail("you already own this list");
+      if (!list.members.some((m) => m.userId === targetId)) fail("user is not a member");
+      await store.setListOwner(list.listId, targetId);
+      io.to(userRoom(targetId)).emit("list:owner_changed", { listId: list.listId, ownerId: targetId, reason: "transferred", from: me.username });
+      await pushMembers(list.listId);
+      await pushLists(...list.members.map((m) => m.userId));
+      return { ownerId: targetId };
+    });
+
+    /*
+     * A member takes over a list whose owner hasn't opened the app for a week (usually:
+     * the owner's phone lost its account and they are on a new one). Without this nobody
+     * could rename the list, reset its invite link or remove the stale account anymore.
+     */
+    on("list:claim_owner", async (payload) => {
+      const listId = await memberListId(payload);
+      const list = await store.getList(listId);
+      if (list.ownerId === me.userId) return { ownerId: me.userId };
+      if (!list.ownerInactive) fail("the owner is still active");
+      await store.setListOwner(listId, me.userId);
+      console.log(`[lists] ${me.userId} took over list ${listId} from inactive owner ${list.ownerId}`);
+      await pushMembers(listId);
+      await pushLists(...list.members.map((m) => m.userId));
+      return { ownerId: me.userId };
     });
 
     on("user:rename", async (payload) => {
@@ -367,7 +407,8 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
      */
     (async () => {
       await ensureHasList(me.userId);
-      socket.emit("session", { user: me, lists: await store.getListsForUser(me.userId) });
+      const [lists, account] = await Promise.all([store.getListsForUser(me.userId), store.getAccountInfo(me.userId)]);
+      socket.emit("session", { user: me, account, lists });
       store.touchUser(me.userId).catch((err) => console.error("[touchUser]", err.message));
     })().catch((err) => {
       console.error("[session]", err);
@@ -411,6 +452,22 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
       io.in(userRoom(from.userId)).disconnectSockets(true);
       const others = new Set([into.userId]);
       for (const listId of touchedLists) {
+        await pushMembers(listId);
+        const list = await store.getList(listId);
+        if (list) list.members.forEach((m) => others.add(m.userId));
+      }
+      await pushLists(...others);
+    },
+
+    /*
+     * Someone deleted their own account: their devices are dropped, and every list they
+     * were on (including lists handed to another member) shows the new members and owner.
+     */
+    async accountDeleted({ user, leftLists }) {
+      io.in(userRoom(user.userId)).disconnectSockets(true);
+      const others = new Set();
+      for (const listId of leftLists) {
+        io.in(userRoom(user.userId)).socketsLeave(listRoom(listId));
         await pushMembers(listId);
         const list = await store.getList(listId);
         if (list) list.members.forEach((m) => others.add(m.userId));

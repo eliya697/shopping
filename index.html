@@ -214,7 +214,7 @@
     <div class="ai-gate hidden" id="aiGate">
       <div class="empty-emoji">✨</div>
       <p>ה-AI Chef זמין למשתמשים מחוברים</p>
-      <span>התחברו לחשבון (חינם, רק שם) כדי לקבל רעיונות לארוחות ולהוסיף מצרכים לרשימה בלחיצה.</span>
+      <span>התחברו לחשבון (חינם) כדי לקבל רעיונות לארוחות ולהוסיף מצרכים לרשימה בלחיצה.</span>
       <button class="btn btn-primary" id="aiGateBtn">התחבר לחשבון</button>
     </div>
 
@@ -286,10 +286,11 @@
       <!-- Guest: sign-in -->
       <section class="card card-hero hidden" id="profileGuestSection">
         <div class="hero-icon">🔐</div>
-        <div class="hero-title">התחבר לחשבון</div>
-        <div class="hero-text">סנכרון בין מכשירים, רשימות משותפות עם בני הבית וגישה ל-AI Chef. רק שם, בלי סיסמה.</div>
+        <div class="hero-title">התחברות / הרשמה</div>
+        <div class="hero-text">סנכרון בין מכשירים, רשימות משותפות עם בני הבית וגישה ל-AI Chef. החשבון נשמר — ותמיד אפשר לחזור אליו.</div>
         <div class="google-slot hidden" data-google-slot aria-label="התחברות עם Google"></div>
-        <button class="btn btn-primary btn-block" id="profileSyncBtn">יצירת חשבון</button>
+        <button type="button" class="btn btn-google btn-block hidden" data-google-native></button>
+        <button class="btn btn-primary btn-block" id="profileSyncBtn">התחברות או הרשמה</button>
         <button class="btn btn-ghost btn-block" id="profilePairBtn">יש לי חשבון במכשיר אחר</button>
       </section>
 
@@ -307,11 +308,40 @@
         <button class="btn btn-primary btn-sm hidden" id="saveUsernameBtn">שמירה</button>
       </section>
 
-      <!-- Signed in without Google: offer to link it, so the account survives a wiped device -->
-      <section class="card google-link-card hidden" id="googleLinkSection">
-        <div class="google-link-title">🛡️ שמרו את החשבון עם Google</div>
-        <p class="google-link-text">אם הדפדפן יימחק או תחליפו טלפון — התחברות עם Google תחזיר מיד את כל הרשימות.</p>
-        <div class="google-slot" data-google-slot aria-label="חיבור חשבון Google"></div>
+      <!-- Signed in with no way back in (a guest / device-only account): save it with Google or an email -->
+      <section class="card google-link-card save-account-card hidden" id="saveAccountSection">
+        <div class="google-link-title">⚠️ החשבון עוד לא שמור</div>
+        <p class="google-link-text">כרגע החשבון קיים רק במכשיר הזה. אם האפליקציה תימחק או תחליפו טלפון — הוא והרשימות המשותפות יאבדו. שמרו אותו בלחיצה:</p>
+        <div class="google-slot hidden" data-google-slot aria-label="שמירת החשבון עם Google"></div>
+        <button type="button" class="btn btn-google btn-block hidden" data-google-native></button>
+        <button class="btn btn-soft btn-block" id="saveWithEmailBtn">✉️ שמירה עם אימייל וסיסמה</button>
+      </section>
+
+      <!-- Signed in: how this account signs in (and adding Google / a password) -->
+      <section class="settings-group hidden" id="signInMethodsSection">
+        <h3 class="group-title">התחברות לחשבון</h3>
+        <div class="card card-list">
+          <div class="row" id="googleMethodRow">
+            <span class="row-icon">🟢</span>
+            <div class="row-main">
+              <div class="row-title">Google</div>
+              <div class="row-sub" id="googleMethodSub"></div>
+            </div>
+          </div>
+          <div class="google-link-slot hidden" id="googleLinkSection">
+            <div class="google-slot hidden" data-google-slot aria-label="חיבור חשבון Google"></div>
+            <button type="button" class="btn btn-google btn-block hidden" data-google-native></button>
+          </div>
+          <div class="row" id="emailMethodRow">
+            <span class="row-icon">✉️</span>
+            <div class="row-main">
+              <div class="row-title">אימייל וסיסמה</div>
+              <div class="row-sub" id="emailMethodSub" dir="auto"></div>
+            </div>
+            <button class="btn btn-soft btn-sm hidden" id="addPasswordBtn">הוספה</button>
+            <button class="btn btn-soft btn-sm hidden" id="changePasswordBtn">שינוי סיסמה</button>
+          </div>
+        </div>
       </section>
 
       <!-- Owner-only tools: rendered only for role "owner"; the server enforces it too -->
@@ -353,6 +383,14 @@
             </div>
             <input type="checkbox" class="switch" id="notifySwitch" role="switch">
           </label>
+          <button class="row row-btn hidden" id="notifyTestBtn">
+            <span class="row-icon">📨</span>
+            <div class="row-main">
+              <div class="row-title">שליחת התראת בדיקה</div>
+              <div class="row-sub">בודק שההתראות מגיעות למכשיר הזה</div>
+            </div>
+            <span class="row-chev">‹</span>
+          </button>
           <label class="row" for="themeSwitch">
             <span class="row-icon">🌙</span>
             <div class="row-main">
@@ -389,10 +427,12 @@
       <section class="settings-group hidden" id="deviceSection">
         <div class="card card-list">
           <button class="row row-btn row-danger" id="logoutBtn"><span class="row-icon">🚪</span><div class="row-main"><div class="row-title">התנתקות מהמכשיר</div></div></button>
+          <button class="row row-btn row-danger" id="deleteAccountBtn"><span class="row-icon">🗑️</span><div class="row-main"><div class="row-title">מחיקת החשבון</div><div class="row-sub">רשימות משותפות עוברות לחבר אחר ברשימה</div></div></button>
         </div>
       </section>
 
       <p class="app-version" id="appVersion"></p>
+      <p class="app-version"><a href="privacy.html" class="privacy-link" id="profilePrivacyLink" target="_blank" rel="noopener">מדיניות פרטיות</a></p>
     </main>
   </section>
 
@@ -614,9 +654,20 @@
         </section>
 
         <section class="acc-section" id="sharedWithMeSection">
+          <div class="acc-card claim-card hidden" id="claimOwnerCard">
+            <div class="acc-label" id="claimOwnerText"></div>
+            <button class="small-btn primary" id="claimOwnerBtn">👑 קבלת הבעלות על הרשימה</button>
+          </div>
           <div class="acc-card">
             <div class="acc-label" id="sharedByText"></div>
             <button class="small-btn danger" id="leaveListBtn">עזיבת הרשימה</button>
+          </div>
+        </section>
+
+        <section class="acc-section hidden" id="ownerLeaveSection">
+          <div class="acc-card">
+            <div class="acc-label" id="ownerLeaveText"></div>
+            <button class="small-btn danger" id="ownerLeaveBtn">עזיבת הרשימה</button>
           </div>
         </section>
 
@@ -712,36 +763,135 @@
     </div>
   </div>
 
-  <!-- Welcome / sign-in Modal -->
-  <div class="modal-overlay hidden" id="welcomeOverlay">
+  <!-- Change password -->
+  <div class="modal-overlay hidden" id="passwordOverlay">
     <div class="modal-sheet">
       <div class="modal-header">
-        <h2>🔐 התחבר לחשבון</h2>
-        <button class="icon-btn" id="closeWelcomeBtn" aria-label="סגור">✕</button>
+        <h2>🔑 שינוי סיסמה</h2>
+        <button class="icon-btn" id="closePasswordBtn" aria-label="סגור">✕</button>
       </div>
-      <div class="modal-body">
-        <p class="welcome-text" id="welcomeText">צרו חשבון כדי לסנכרן את הרשימה בין מכשירים ולשתף אותה בזמן אמת עם בני הבית. הפריטים שכבר ברשימה יישמרו.</p>
+      <form class="modal-body" id="passwordForm" novalidate>
+        <input type="email" class="visually-hidden" id="passwordUserField" autocomplete="username" tabindex="-1" aria-hidden="true">
+        <label class="field-label" for="currentPasswordInput">הסיסמה הנוכחית</label>
+        <div class="password-field">
+          <input type="password" class="text-field" id="currentPasswordInput" maxlength="128" autocomplete="current-password" dir="ltr">
+          <button type="button" class="pw-toggle" data-pw-toggle="currentPasswordInput" aria-label="הצגת הסיסמה">👁️</button>
+        </div>
+        <label class="field-label" for="newPasswordInput">סיסמה חדשה</label>
+        <div class="password-field">
+          <input type="password" class="text-field" id="newPasswordInput" maxlength="128" autocomplete="new-password" dir="ltr">
+          <button type="button" class="pw-toggle" data-pw-toggle="newPasswordInput" aria-label="הצגת הסיסמה">👁️</button>
+        </div>
+        <div class="field-hint">לפחות 8 תווים</div>
+        <div class="welcome-status hidden" id="passwordStatus" role="status"></div>
+        <button type="submit" class="btn btn-primary btn-block auth-submit" id="passwordSaveBtn">שמירה</button>
+      </form>
+    </div>
+  </div>
 
-        <div class="google-slot hidden" data-google-slot aria-label="התחברות עם Google"></div>
-        <div class="or-divider hidden" id="welcomeOrDivider"><span>או בלי Google</span></div>
+  <!-- Sign-up / sign-in page (full screen). Panels: main, email (register/login), forgot, link. -->
+  <div class="auth-page hidden" id="welcomeOverlay" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+    <div class="auth-bar">
+      <button class="icon-btn hidden" id="authBackBtn" aria-label="חזרה">→</button>
+      <span class="auth-bar-spacer"></span>
+      <button class="icon-btn" id="closeWelcomeBtn" aria-label="סגור">✕</button>
+    </div>
+    <div class="auth-scroll">
+      <div class="auth-inner">
+        <header class="auth-brand">
+          <div class="auth-logo" aria-hidden="true">🛒</div>
+          <h1 class="auth-title" id="authTitle">רשימת קניות</h1>
+          <p class="auth-sub" id="welcomeText"></p>
+        </header>
 
-        <div id="registerPanel">
-          <div class="acc-field-row">
-            <input type="text" id="welcomeNameInput" maxlength="30" placeholder="איך לקרוא לך?" autocomplete="off">
-            <button class="small-btn primary" id="registerBtn">יצירת חשבון</button>
+        <div class="auth-invite hidden" id="authInvite">
+          <span class="auth-invite-icon" aria-hidden="true">🎉</span>
+          <div>
+            <div class="auth-invite-title">הוזמנת לרשימה משותפת</div>
+            <div class="auth-invite-text">התחברו או צרו חשבון — ותצטרפו לרשימה מיד.</div>
           </div>
-          <button class="link-btn" id="showLinkPanelBtn">כבר יש לי חשבון במכשיר אחר</button>
         </div>
 
-        <div id="linkPanel" class="hidden">
-          <div class="acc-label">במכשיר שכבר מחובר: <strong class="plain">פרופיל ← חיבור מכשיר נוסף</strong>. הזינו כאן את 6 הספרות שמופיעות שם.</div>
+        <!-- Main: pick a way in -->
+        <section class="auth-panel" id="registerPanel">
+          <div class="google-slot hidden" data-google-slot aria-label="התחברות עם Google"></div>
+          <button type="button" class="btn btn-google btn-block hidden" data-google-native></button>
+          <div class="or-divider hidden" id="welcomeOrDivider"><span>או</span></div>
+          <button type="button" class="btn btn-soft btn-block" id="emailSignupBtn">✉️ הרשמה עם אימייל</button>
+          <p class="auth-switch">כבר יש לכם חשבון? <button type="button" class="link-inline" id="emailLoginBtn">התחברות עם אימייל</button></p>
+          <button type="button" class="auth-alt" id="showLinkPanelBtn">
+            <span class="auth-alt-icon" aria-hidden="true">📱</span>
+            <span class="auth-alt-main"><span class="auth-alt-title">מחובר כבר במכשיר אחר?</span><span class="auth-alt-sub">התחברות עם קוד בן 6 ספרות</span></span>
+            <span class="row-chev" aria-hidden="true">‹</span>
+          </button>
+          <button type="button" class="link-btn muted auth-skip" id="skipWelcomeBtn">המשך בלי חשבון</button>
+        </section>
+
+        <!-- Email: create an account / sign in -->
+        <section class="auth-panel hidden" id="emailPanel">
+          <div class="auth-tabs" role="tablist">
+            <button type="button" role="tab" class="auth-tab active" id="authTabRegister" aria-selected="true">הרשמה</button>
+            <button type="button" role="tab" class="auth-tab" id="authTabLogin" aria-selected="false">התחברות</button>
+          </div>
+          <form id="emailForm" class="auth-form" novalidate>
+            <div id="authNameField">
+              <label class="field-label" for="welcomeNameInput">שם</label>
+              <input type="text" class="text-field" id="welcomeNameInput" maxlength="30" placeholder="איך לקרוא לך?" autocomplete="name" enterkeyhint="next">
+            </div>
+            <label class="field-label" for="authEmailInput">אימייל</label>
+            <input type="email" class="text-field" id="authEmailInput" maxlength="254" placeholder="name@example.com" autocomplete="email" inputmode="email" dir="ltr" enterkeyhint="next" autocapitalize="off" spellcheck="false">
+            <label class="field-label" for="authPasswordInput">סיסמה</label>
+            <div class="password-field">
+              <input type="password" class="text-field" id="authPasswordInput" maxlength="128" autocomplete="new-password" dir="ltr" enterkeyhint="go">
+              <button type="button" class="pw-toggle" data-pw-toggle="authPasswordInput" aria-label="הצגת הסיסמה">👁️</button>
+            </div>
+            <div class="field-hint" id="authPasswordHint">לפחות 8 תווים</div>
+            <button type="submit" class="btn btn-primary btn-block auth-submit" id="registerBtn">יצירת חשבון</button>
+          </form>
+          <button type="button" class="link-btn hidden" id="forgotBtn">שכחתי סיסמה</button>
+        </section>
+
+        <!-- Forgot password: email a code, then a new password -->
+        <section class="auth-panel hidden" id="forgotPanel">
+          <h2 class="auth-h2">איפוס סיסמה</h2>
+          <div id="forgotStepEmail">
+            <p class="auth-text">נשלח קוד בן 6 ספרות לאימייל של החשבון.</p>
+            <label class="field-label" for="forgotEmailInput">אימייל</label>
+            <input type="email" class="text-field" id="forgotEmailInput" maxlength="254" placeholder="name@example.com" autocomplete="email" inputmode="email" dir="ltr" autocapitalize="off" spellcheck="false" enterkeyhint="send">
+            <button type="button" class="btn btn-primary btn-block auth-submit" id="forgotSendBtn">שליחת קוד</button>
+          </div>
+          <div id="forgotStepCode" class="hidden">
+            <p class="auth-text" id="forgotSentText"></p>
+            <input type="text" class="otp-input" id="resetCodeInput" inputmode="numeric" pattern="[0-9]*" maxlength="7" placeholder="000000" dir="ltr" autocomplete="one-time-code" aria-label="הקוד מהאימייל">
+            <label class="field-label" for="resetPasswordInput">סיסמה חדשה</label>
+            <div class="password-field">
+              <input type="password" class="text-field" id="resetPasswordInput" maxlength="128" autocomplete="new-password" dir="ltr" enterkeyhint="go">
+              <button type="button" class="pw-toggle" data-pw-toggle="resetPasswordInput" aria-label="הצגת הסיסמה">👁️</button>
+            </div>
+            <div class="field-hint">לפחות 8 תווים</div>
+            <button type="button" class="btn btn-primary btn-block auth-submit" id="resetSubmitBtn">שמירה והתחברות</button>
+            <button type="button" class="link-btn" id="forgotResendBtn">לא הגיע? שליחה מחדש</button>
+          </div>
+          <div id="forgotNoMail" class="hidden">
+            <p class="auth-text">איפוס במייל עוד לא הופעל. אפשר לחזור לחשבון בדרכים האלה:</p>
+            <ul class="auth-list">
+              <li>אם החשבון מחובר ל-Google — &quot;המשך עם Google&quot;.</li>
+              <li>אם החשבון מחובר במכשיר אחר — &quot;מחובר כבר במכשיר אחר?&quot; וקוד בן 6 ספרות.</li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- Pair: 6-digit code from a signed-in device -->
+        <section class="auth-panel hidden" id="linkPanel">
+          <h2 class="auth-h2">חיבור עם קוד</h2>
+          <p class="auth-text">במכשיר שכבר מחובר: <strong class="plain">פרופיל ← חיבור מכשיר נוסף</strong>. הזינו כאן את 6 הספרות שמופיעות שם.</p>
           <input type="text" class="otp-input" id="linkCodeInput" inputmode="numeric" pattern="[0-9]*" maxlength="7" placeholder="000000" dir="ltr" autocomplete="one-time-code" aria-label="קוד חיבור בן 6 ספרות">
-          <button class="btn btn-primary btn-block" id="linkDeviceBtn">התחברות</button>
-          <button class="link-btn" id="showRegisterPanelBtn">חזרה ליצירת חשבון</button>
-        </div>
+          <button type="button" class="btn btn-primary btn-block" id="linkDeviceBtn">התחברות</button>
+        </section>
 
-        <div class="welcome-status hidden" id="welcomeStatus"></div>
-        <button class="link-btn muted" id="skipWelcomeBtn">אולי אחר כך</button>
+        <div class="welcome-status hidden" id="welcomeStatus" role="status" aria-live="polite"></div>
+
+        <p class="auth-legal">החשבון נשמר בשרת ומחזיר את הרשימות בכל מכשיר. <a href="privacy.html" id="privacyLink" target="_blank" rel="noopener">מדיניות פרטיות</a></p>
       </div>
     </div>
   </div>

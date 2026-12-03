@@ -260,9 +260,12 @@
         const merge = el("button", { className: "small", title: "שחזור: העברת הרשימות והמכשירים של החשבון הזה לחשבון הבעלים", onclick: () => mergeIntoOwner(u, merge) }, "מיזוג לבעלים");
         actions.append(merge);
       }
-      actions.append(del);
+      const mergeTo = el("button", { className: "small", title: "שחזור: החשבון הזה אבד ממכשיר — העברת הרשימות (והבעלות עליהן) לחשבון החדש של אותו אדם", onclick: () => mergeIntoAccount(u, mergeTo) }, "מיזוג לחשבון…");
+      actions.append(mergeTo, del);
+      // How the account signs in: an account with neither is lost once its device's storage is.
+      const signIn = (u.signIn || []).map((m) => (m === "google" ? "Google" : "אימייל")).join(" · ");
       body.append(el("tr", {},
-        el("td", {}, u.username),
+        el("td", {}, u.username, el("div", { className: "dim", title: signIn ? "אפשר להתחבר מחדש" : "חשבון מכשיר בלבד — אבד אם המכשיר נמחק" }, signIn || "מכשיר בלבד")),
         idCell(u.userId),
         el("td", { title: u.lastSeenAt ? dateFmt.format(u.lastSeenAt) : "לא נרשם" }, formatRelative(u.lastSeenAt)),
         el("td", { className: "dim" }, dateFmt.format(u.createdAt)),
@@ -290,6 +293,45 @@
     } catch (err) {
       if (err.status !== 401) toast("המיזוג נכשל: " + err.message, 5000);
       setBusy(button, false, "מיזוג לבעלים");
+    }
+  }
+
+  /*
+   * Someone lost their device's account and is now on a new one (often the owner of a
+   * shared list, which nobody could manage anymore). Fold the lost account into the new
+   * one: its lists, their ownership and its memberships move over; the lost account goes.
+   */
+  async function mergeIntoAccount(u, button) {
+    const others = users.filter((x) => x.userId !== u.userId);
+    const menu = others.map((x, i) => `${i + 1}. ${x.username} (${shortId(x.userId)}, נראה ${formatRelative(x.lastSeenAt)})`).join("
+");
+    const answer = prompt(`לאיזה חשבון למזג את "${u.username}"? הקלידו את המספר:
+
+${menu}`);
+    const target = others[Number(answer) - 1];
+    if (!answer) return;
+    if (!target) return toast("מספר לא תקין", 3000);
+    const msg = `למזג את "${u.username}" לתוך "${target.username}"?
+
+` +
+      "• הרשימות שלו יעברו לבעלות החשבון השני (כולל המשתתפים והפריטים)
+" +
+      "• הוא יוחלף ברשימות משותפות בחשבון השני
+" +
+      "• מכשירים שעוד מחוברים אליו יחוברו לחשבון השני
+" +
+      "• החשבון הזה יימחק
+
+לא ניתן לבטל.";
+    if (!confirm(msg)) return;
+    setBusy(button, true, "ממזג…");
+    try {
+      const res = await api("/users/" + encodeURIComponent(u.userId) + "/merge", { method: "POST", body: { intoUserId: target.userId } });
+      toast(`"${u.username}" מוזג לתוך "${target.username}" (${res.lists} רשימות)`);
+      await Promise.all([loadUsers(), loadLists(), loadHealth()]);
+    } catch (err) {
+      if (err.status !== 401) toast("המיזוג נכשל: " + err.message, 5000);
+      setBusy(button, false, "מיזוג לחשבון…");
     }
   }
 

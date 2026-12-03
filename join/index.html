@@ -5,30 +5,61 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <!--
   Invite deep link: …/join/?code=ABCD2345
-  Forwards to the app as ../?join=ABCD2345, which joins the list automatically
-  (and creates an account on the spot for first-time users). The meta tags give
-  WhatsApp/SMS a proper link preview.
+  On Android it offers to open the invite in the installed app (an intent:// link to
+  shoppinglist://join?code=…, which falls back to the web app when the app isn't
+  installed), so the invite joins the account the app is signed in to, not a new one
+  in the browser. Elsewhere it forwards straight to the web app as ../?join=ABCD2345.
+  The meta tags give WhatsApp/SMS a proper link preview.
 -->
 <title>הוזמנת לרשימת קניות משותפת</title>
 <meta name="description" content="פתחו את הקישור כדי להצטרף לרשימת הקניות המשותפת.">
 <meta property="og:title" content="🛒 הוזמנת לרשימת קניות משותפת">
 <meta property="og:description" content="לחצו כדי להצטרף — הרשימה מתעדכנת אצל כולם בזמן אמת.">
 <meta property="og:type" content="website">
-<meta name="theme-color" content="#121212">
+<meta name="theme-color" content="#0f172a">
 <meta name="robots" content="noindex">
 <style>
-  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #121212; color: #ececec; font-family: -apple-system, "Segoe UI", Arial, sans-serif; text-align: center; padding: 16px; box-sizing: border-box; }
-  a { color: #00e676; font-weight: 700; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; background: #0f172a; color: #e8eef7; font-family: -apple-system, "Segoe UI", Arial, sans-serif; text-align: center; padding: 24px; box-sizing: border-box; }
+  .box { width: 100%; max-width: 360px; }
+  .logo { width: 76px; height: 76px; margin: 0 auto 16px; border-radius: 24px; display: flex; align-items: center; justify-content: center; font-size: 2.3rem; background: rgba(0, 230, 118, 0.14); border: 1px solid rgba(0, 230, 118, 0.3); }
+  h1 { font-size: 1.35rem; margin: 0 0 8px; }
+  p { margin: 0 0 22px; color: #94a3b8; line-height: 1.55; font-size: 0.95rem; }
+  .btn { display: block; padding: 15px; border-radius: 18px; font-weight: 800; font-size: 1rem; text-decoration: none; margin-bottom: 10px; }
+  .primary { background: #00e676; color: #04210f; box-shadow: 0 0 24px rgba(0, 230, 118, 0.45); }
+  .ghost { color: #00e676; }
+  .hidden { display: none; }
 </style>
 <script>
   (function () {
     var params = new URLSearchParams(location.search);
     var code = (params.get("code") || params.get("join") || "").replace(/[^A-Za-z0-9-]/g, "");
-    location.replace("../" + (code ? "?join=" + encodeURIComponent(code) : ""));
+    var web = new URL("../" + (code ? "?join=" + encodeURIComponent(code) : ""), location.href).href;
+    var android = /Android/i.test(navigator.userAgent);
+    if (!android || !code) {
+      location.replace(web);
+      return;
+    }
+    var app = "intent://join?code=" + encodeURIComponent(code)
+      + "#Intent;scheme=shoppinglist;package=io.github.eliya697.shopping;S.browser_fallback_url=" + encodeURIComponent(web) + ";end";
+    document.addEventListener("DOMContentLoaded", function () {
+      document.getElementById("openApp").href = app;
+      document.getElementById("openWeb").href = web;
+      document.getElementById("choice").classList.remove("hidden");
+      document.getElementById("wait").classList.add("hidden");
+    });
   })();
 </script>
 </head>
 <body>
-  <p>🛒 פותחים את הרשימה… <a href="../">לחצו כאן אם לא נפתח</a></p>
+  <div class="box">
+    <div class="logo" aria-hidden="true">🛒</div>
+    <h1>הוזמנת לרשימת קניות משותפת</h1>
+    <div id="choice" class="hidden">
+      <p>יש לכם את האפליקציה? פתחו את ההזמנה בה — כך תצטרפו עם החשבון שכבר מחובר שם.</p>
+      <a class="btn primary" id="openApp" href="#">פתיחה באפליקציה</a>
+      <a class="btn ghost" id="openWeb" href="../">המשך בדפדפן</a>
+    </div>
+    <p id="wait">🛒 פותחים את הרשימה… <a class="ghost" href="../">לחצו כאן אם לא נפתח</a></p>
+  </div>
 </body>
 </html>

@@ -35,12 +35,13 @@ function logEnvDiagnostics() {
     `GOOGLE_CLIENT_ID: ${env.GOOGLE_CLIENT_ID ? "set" : "MISSING — Sign in with Google disabled"}`,
     `VAPID keys: ${env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY ? "set" : "MISSING — web push notifications disabled"}`,
     `FCM_SERVICE_ACCOUNT: ${env.FCM_SERVICE_ACCOUNT ? "set" : "MISSING — no push notifications in the Android app"}`,
+    `BREVO_API_KEY / MAIL_FROM: ${env.BREVO_API_KEY && env.MAIL_FROM ? `set (sender ${env.MAIL_FROM.trim()})` : "MISSING — \"forgot password\" emails disabled (Google and device codes still work)"}`,
     `GEMINI_API_KEY: ${env.GEMINI_API_KEY ? `set (${env.GEMINI_API_KEY.length} chars${/^\s|\s$|^["']/.test(env.GEMINI_API_KEY) ? ", has spaces/quotes around it — they are stripped" : ""})` : "MISSING — AI assistant disabled"}${env.GEMINI_MODEL ? `, model ${env.GEMINI_MODEL}` : ""}`,
     ...adminRouter.describeAdminConfig().lines,
   ];
   // Near-misses like "ADMIN_SECRET_KEY " or "admin_secret_key" are the usual reason a key "isn't set".
-  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "FCM_SERVICE_ACCOUNT"]);
-  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google|vapid|fcm|firebase/i.test(k) && !expected.has(k));
+  const expected = new Set(["ADMIN_SECRET_KEY", "ADMIN_EMAIL", "TURSO_DATABASE_URL", "TURSO_AUTH_TOKEN", "GEMINI_API_KEY", "GEMINI_MODEL", "GOOGLE_CLIENT_ID", "VAPID_PUBLIC_KEY", "VAPID_PRIVATE_KEY", "VAPID_SUBJECT", "FCM_SERVICE_ACCOUNT", "BREVO_API_KEY", "MAIL_FROM", "MAIL_FROM_NAME"]);
+  const lookalikes = Object.keys(env).filter((k) => /admin|secret|turso|gemini|google|vapid|fcm|firebase|brevo|mail_/i.test(k) && !expected.has(k));
   if (lookalikes.length) lines.push(`similar variable names present: ${lookalikes.map((k) => JSON.stringify(k)).join(", ")}`);
   lines.forEach((l) => console.log(`[env] ${l}`));
 }
@@ -120,7 +121,7 @@ app.get("/api/me", requireDb, async (req, res) => {
   const user = await store.findUserByToken(token);
   if (!user) return res.status(401).json({ error: "invalid code", code: "INVALID_TOKEN" });
   store.touchUser(user.userId).catch(() => {});
-  res.json({ user, lists: await store.getListsForUser(user.userId) });
+  res.json({ user, account: await store.getAccountInfo(user.userId), lists: await store.getListsForUser(user.userId) });
 });
 
 /*

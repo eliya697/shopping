@@ -957,6 +957,9 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); opacity: 0.8
 .acc-tag { font-size: 0.7rem; font-weight: 800; color: var(--accent-text); background: var(--accent-soft); border-radius: 999px; padding: 3px 9px; }
 .acc-remove { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; color: var(--danger); display: flex; align-items: center; justify-content: center; }
 .acc-remove:active { background: var(--danger-soft); }
+.acc-make-owner { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; font-size: 1.05rem; display: flex; align-items: center; justify-content: center; opacity: 0.75; }
+.acc-make-owner:active { background: var(--accent-soft); opacity: 1; }
+.claim-card { margin-bottom: 10px; border-color: rgba(0, 230, 118, 0.35); }
 
 .quick-row-main { text-align: start; }
 .quick-add-btn {
@@ -1270,6 +1273,127 @@ label.row, .row-btn { cursor: pointer; }
 .google-link-card { display: flex; flex-direction: column; gap: 8px; }
 .google-link-title { font-weight: 800; font-size: 0.98rem; }
 .google-link-text { margin: 0 0 4px; font-size: 0.84rem; line-height: 1.5; color: var(--text-dim); }
+
+/* ---------- Sign-up / sign-in page (full screen, above every sheet) ---------- */
+.auth-page {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  background:
+    radial-gradient(120% 55% at 100% 0%, rgba(0, 230, 118, 0.16), transparent 62%),
+    radial-gradient(90% 50% at 0% 100%, rgba(124, 58, 237, 0.22), transparent 62%),
+    var(--bg);
+  animation: fadeIn 0.18s ease;
+}
+.auth-bar { display: flex; align-items: center; gap: 6px; padding: calc(8px + var(--safe-top)) 10px 0; }
+.auth-bar-spacer { flex: 1; }
+.auth-scroll { flex: 1; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.auth-inner {
+  width: 100%;
+  max-width: 420px;
+  margin: 0 auto;
+  padding: 0 22px calc(24px + var(--safe-bottom));
+}
+.auth-brand { display: flex; flex-direction: column; align-items: center; text-align: center; gap: 8px; margin: 4px 0 22px; }
+.auth-logo {
+  width: 76px;
+  height: 76px;
+  border-radius: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 2.3rem;
+  background: var(--accent-soft);
+  border: 1px solid rgba(0, 230, 118, 0.3);
+  box-shadow: 0 0 34px rgba(0, 230, 118, 0.25);
+}
+.auth-title { margin: 6px 0 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -0.3px; }
+.auth-sub { margin: 0; font-size: 0.92rem; line-height: 1.55; color: var(--text-dim); max-width: 34ch; }
+.auth-sub:empty { display: none; }
+.auth-invite {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  border: 1px solid rgba(0, 230, 118, 0.35);
+}
+.auth-invite-icon { font-size: 1.6rem; }
+.auth-invite-title { font-weight: 800; font-size: 0.95rem; }
+.auth-invite-text { margin-top: 2px; font-size: 0.82rem; color: var(--text-dim); line-height: 1.45; }
+.auth-panel { display: flex; flex-direction: column; gap: 10px; animation: authIn 0.22s ease; }
+@keyframes authIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.auth-panel .or-divider { margin: 4px 0; }
+/* Google's own button colors (brand rules), drawn by us inside the Android app. */
+.btn-google { background: #131314; color: #e3e3e3; border: 1px solid #8e918f; font-weight: 700; box-shadow: none; }
+:root[data-theme="light"] .btn-google { background: #fff; color: #1f1f1f; border-color: #747775; }
+.g-logo { width: 20px; height: 20px; flex: 0 0 auto; }
+.auth-switch { margin: 2px 0 0; text-align: center; font-size: 0.88rem; color: var(--text-dim); }
+.link-inline { padding: 4px 2px; font-size: inherit; font-weight: 800; color: var(--accent-text); }
+.auth-alt {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  text-align: start;
+}
+.auth-alt:active { background: var(--glass-hover); }
+.auth-alt-icon { font-size: 1.3rem; }
+.auth-alt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.auth-alt-title { font-size: 0.92rem; font-weight: 700; }
+.auth-alt-sub { font-size: 0.78rem; color: var(--text-dim); }
+.auth-skip { align-self: center; margin-top: 6px; }
+.auth-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding: 4px;
+  border-radius: 999px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+}
+.auth-tab { padding: 10px; border-radius: 999px; font-size: 0.9rem; font-weight: 700; color: var(--text-dim); transition: background 0.15s, color 0.15s; }
+.auth-tab.active { background: var(--accent); color: var(--on-accent); box-shadow: var(--accent-glow); }
+.auth-form { display: block; }
+.auth-panel .field-label { margin-top: 12px; }
+.password-field { position: relative; }
+.password-field .text-field { padding-right: 50px; }
+.pw-toggle {
+  position: absolute;
+  top: 50%;
+  right: 4px;
+  width: 42px;
+  height: 42px;
+  transform: translateY(-50%);
+  border-radius: 12px;
+  font-size: 1rem;
+  opacity: 0.55;
+}
+.pw-toggle[aria-pressed="true"] { opacity: 1; }
+.field-hint { margin: 6px 4px 0; font-size: 0.76rem; color: var(--text-dim); }
+.auth-submit { margin-top: 16px; }
+.auth-h2 { margin: 0; font-size: 1.15rem; font-weight: 800; }
+.auth-text { margin: 0; font-size: 0.9rem; line-height: 1.55; color: var(--text-dim); }
+.auth-list { margin: 8px 0 0; padding-inline-start: 20px; font-size: 0.88rem; line-height: 1.6; color: var(--text-dim); }
+.auth-page .otp-input { margin: 10px 0 0; }
+.auth-page .welcome-status { margin-top: 14px; }
+.auth-legal { margin: 24px 0 0; text-align: center; font-size: 0.76rem; line-height: 1.5; color: var(--text-dim); }
+.auth-legal a { color: var(--accent-text); font-weight: 700; }
+
+/* Profile: saving the account and its sign-in methods */
+.save-account-card { border-color: rgba(251, 191, 36, 0.45); }
+.google-link-slot { padding: 2px 14px 12px; }
+.app-version + .app-version { margin-top: 6px; }
+.privacy-link { color: var(--text-dim); text-decoration: underline; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; padding: 0; }
 
 /* Discover Premium */
 .premium-card {
