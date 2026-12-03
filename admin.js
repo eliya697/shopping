@@ -303,26 +303,16 @@
    */
   async function mergeIntoAccount(u, button) {
     const others = users.filter((x) => x.userId !== u.userId);
-    const menu = others.map((x, i) => `${i + 1}. ${x.username} (${shortId(x.userId)}, נראה ${formatRelative(x.lastSeenAt)})`).join("
-");
-    const answer = prompt(`לאיזה חשבון למזג את "${u.username}"? הקלידו את המספר:
-
-${menu}`);
+    const menu = others.map((x, i) => `${i + 1}. ${x.username} (${shortId(x.userId)}, נראה ${formatRelative(x.lastSeenAt)})`).join("\n");
+    const answer = prompt(`לאיזה חשבון למזג את "${u.username}"? הקלידו את המספר:\n\n${menu}`);
     const target = others[Number(answer) - 1];
     if (!answer) return;
     if (!target) return toast("מספר לא תקין", 3000);
-    const msg = `למזג את "${u.username}" לתוך "${target.username}"?
-
-` +
-      "• הרשימות שלו יעברו לבעלות החשבון השני (כולל המשתתפים והפריטים)
-" +
-      "• הוא יוחלף ברשימות משותפות בחשבון השני
-" +
-      "• מכשירים שעוד מחוברים אליו יחוברו לחשבון השני
-" +
-      "• החשבון הזה יימחק
-
-לא ניתן לבטל.";
+    const msg = `למזג את "${u.username}" לתוך "${target.username}"?\n\n` +
+      "• הרשימות שלו יעברו לבעלות החשבון השני (כולל המשתתפים והפריטים)\n" +
+      "• הוא יוחלף ברשימות משותפות בחשבון השני\n" +
+      "• מכשירים שעוד מחוברים אליו יחוברו לחשבון השני\n" +
+      "• החשבון הזה יימחק\n\nלא ניתן לבטל.";
     if (!confirm(msg)) return;
     setBusy(button, true, "ממזג…");
     try {
