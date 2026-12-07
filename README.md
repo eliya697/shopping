@@ -36,6 +36,7 @@ shop app/
 ├── local-db.js             # IndexedDB key-value store (memory-first reads, batched writes, localStorage fallback)
 ├── ai-chat.js              # AI assistant tab: chat UI, cold-start-aware /api/ai/chat client, "add to list" cards
 ├── join/index.html         # invite deep link (…/join/?code=X) -> app with ?join=X
+├── install/               # the link to send people so they install the app (…/install/)
 ├── categories.js           # supermarket sections, auto-categorize, item emojis, default walking order
 ├── item-parser.js          # "2 ק״ג עגבניות" and dictated lists -> items
 ├── quick-add.js            # purchase history + frequency/recency ranking
@@ -104,6 +105,8 @@ Sign-in answers are `{ token, user, account: { loginEmail, hasPassword, googleLi
 Because the database only has the token's hash, the code carries the signed-in device's token **in server memory**. Codes are single use, expire after 5 minutes, and vanish on a restart. Wrong guesses are limited to 8 per IP and 60 in total per 10 minutes, so the million-code space can't be swept within a code's lifetime. A `…/?pair=123456` link still works: opening it on a device without an account signs it in automatically, and on a device that's already signed in it does nothing.
 
 ### Invite deep links
+
+**Install link.** Send people `…/install/` (or tap *Profile → שיתוף האפליקציה*). The page has a WhatsApp link preview and one big install button. In Chrome and Samsung Internet the button opens the browser's own install dialog. Chrome offers that only after the visitor has tapped the page and spent about 30 seconds on the site, so until then the button shows the two menu taps instead (⋮ → *התקנת האפליקציה*). On iPhone the page shows the *Add to Home Screen* steps, and inside Facebook/Instagram-style in-app browsers it offers to open the link in Chrome (or Safari). Opened inside the installed app, it goes straight to the app. The service worker never swaps it for the app shell.
 
 `…/join/?code=ABCD2345` is served by `join/index.html`, which has link-preview meta tags for WhatsApp/SMS and forwards to `…/?join=ABCD2345`. For installed users the service worker does that redirect itself. On Android the page instead offers **פתיחה באפליקציה**: an `intent://` link to `shoppinglist://join?code=…` that opens the Android app (falling back to the web app when it isn't installed), so the invite joins the account the app is signed in to rather than a new one in the browser. The app also handles `shoppinglist://pair?code=123456`. Without an account, an invite opens the sign-in page with the invite on top (signing in joins the list; *join as a guest* is one tap). The app then joins as soon as the socket is online. You can also paste a whole link (or just the code) in *My lists → join*.
 

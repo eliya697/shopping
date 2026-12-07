@@ -138,6 +138,10 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
+  // The install page (…/install/) is its own page, never the app shell. Inside the installed
+  // app it forwards to the app itself.
+  if (request.mode === "navigate" && /\/install\/?$/.test(url.pathname)) return;
+
   // App navigations: serve the precached shell (versioned together with the JS/CSS).
   // It never waits on the network, so the app opens instantly even with one bar of
   // reception in the supermarket.

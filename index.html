@@ -399,6 +399,14 @@
             </div>
             <input type="checkbox" class="switch" id="themeSwitch" role="switch">
           </label>
+          <button class="row row-btn" id="shareAppBtn">
+            <span class="row-icon">📲</span>
+            <div class="row-main">
+              <div class="row-title">שיתוף האפליקציה</div>
+              <div class="row-sub">קישור שמזמין חברים להתקין אותה</div>
+            </div>
+            <span class="row-chev">‹</span>
+          </button>
         </div>
       </section>
 
@@ -683,11 +691,11 @@
   <div class="modal-overlay hidden" id="shareFallbackOverlay">
     <div class="modal-sheet">
       <div class="modal-header">
-        <h2>צור רשימה ביחד</h2>
+        <h2 id="shareFallbackTitle">צור רשימה ביחד</h2>
         <button class="icon-btn" id="closeShareFallbackBtn" aria-label="סגור">✕</button>
       </div>
       <div class="modal-body">
-        <p class="welcome-text">שלחו את קישור ההזמנה — מי שיפתח אותו יצטרף לרשימה מיד.</p>
+        <p class="welcome-text" id="shareFallbackText">שלחו את קישור ההזמנה — מי שיפתח אותו יצטרף לרשימה מיד.</p>
         <div class="share-grid">
           <a class="share-opt" id="shareWhatsappLink" href="#">
             <span class="share-opt-icon wa"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2zm5.8 14.1c-.2.7-1.4 1.3-2 1.4-.5.1-1.2.1-1.9-.1-.4-.1-1-.3-1.7-.6-3-1.3-4.9-4.3-5.1-4.5-.1-.2-1.2-1.6-1.2-3.1s.8-2.2 1-2.5c.3-.3.6-.4.8-.4h.6c.2 0 .4 0 .7.5l.9 2.2c.1.2.1.4 0 .6l-.3.5-.4.5c-.1.1-.3.3-.1.6.2.3.7 1.2 1.5 1.9 1 .9 1.9 1.2 2.2 1.3.3.1.4.1.6-.1l.9-1c.2-.3.4-.2.6-.1l2 1c.3.1.5.2.5.3.1.1.1.7-.1 1.3z"/></svg></span>

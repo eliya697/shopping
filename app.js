@@ -193,6 +193,7 @@
     "closeOwnerBtn", "ownerEmailInput", "ownerKeyInput", "ownerStatus", "ownerClaimBtn",
     // share fallback
     "shareFallbackOverlay", "closeShareFallbackBtn", "shareWhatsappLink", "shareSmsLink",
+    "shareFallbackTitle", "shareFallbackText", "shareAppBtn",
     // fridge vision
     "fridgeBtn", "fridgeOverlay", "closeFridgeBtn", "fridgeCameraBtn", "fridgeUploadBtn",
     "fridgeCameraInput", "fridgeUploadInput",
@@ -2722,21 +2723,24 @@
     return invitePending;
   }
 
-  function openShareFallback(url, text) {
-    const message = `${text}\n${url}`;
+  function openShareFallback(url, text, title, note) {
+    const message = `${text}
+${url}`;
+    $.shareFallbackTitle.textContent = title;
+    $.shareFallbackText.textContent = note;
     $.shareWhatsappLink.href = `whatsapp://send?text=${encodeURIComponent(message)}`;
     // "sms:?&body=" works on both Android and iOS.
     $.shareSmsLink.href = `sms:?&body=${encodeURIComponent(message)}`;
     openSheet($.shareFallbackOverlay);
   }
 
-  async function shareInvite(url) {
-    const title = activeListName();
-    const text = inviteText();
+  // The phone's share sheet (the native one in the Android app), else WhatsApp/SMS buttons.
+  async function shareLink(share) {
+    const { url, title, text, sheetTitle, sheetNote, readyText } = share;
     const nativeShare = Native.isApp && Native.plugin("Share"); // the Android app's system share sheet
     try {
       if (nativeShare) {
-        await nativeShare.share({ title, text, url, dialogTitle: "צור רשימה ביחד" });
+        await nativeShare.share({ title, text, url, dialogTitle: sheetTitle });
         return;
       }
       if (navigator.share) {
@@ -2747,12 +2751,36 @@
       const msg = String((e && (e.name + " " + e.message)) || "");
       if (/AbortError|cancel/i.test(msg)) return; // the user closed the share sheet
       if (/NotAllowedError/i.test(msg)) {
-        // The gesture expired while the code loaded: one more tap shares instantly.
-        showToast("קישור ההזמנה מוכן", 6000, { label: "שיתוף", fn: () => shareInvite(url) });
+        // The gesture expired while the link loaded: one more tap shares instantly.
+        showToast(readyText, 6000, { label: "שיתוף", fn: () => shareLink(share) });
         return;
       }
     }
-    openShareFallback(url, text);
+    openShareFallback(url, text, sheetTitle, sheetNote);
+  }
+
+  function shareInvite(url) {
+    return shareLink({
+      url,
+      title: activeListName(),
+      text: inviteText(),
+      sheetTitle: "צור רשימה ביחד",
+      sheetNote: "שלחו את קישור ההזמנה — מי שיפתח אותו יצטרף לרשימה מיד.",
+      readyText: "קישור ההזמנה מוכן",
+    });
+  }
+
+  // "שיתוף האפליקציה": install/ offers to install the app in one or two taps.
+  function shareApp() {
+    haptic([15]);
+    shareLink({
+      url: `${appBaseUrl()}install/`,
+      title: "רשימת קניות",
+      text: "הורידו את רשימת הקניות: רשימות משותפות בזמן אמת ועוזר AI לארוחות 🛒",
+      sheetTitle: "שיתוף האפליקציה",
+      sheetNote: "שלחו את הקישור — מי שיפתח אותו יוכל להתקין את האפליקציה בקלות.",
+      readyText: "הקישור מוכן",
+    });
   }
 
   async function makeListTogether() {
@@ -4156,6 +4184,7 @@
     changePassword();
   });
   $.notifyTestBtn.addEventListener("click", sendTestNotification);
+  $.shareAppBtn.addEventListener("click", shareApp);
   $.deleteAccountBtn.addEventListener("click", deleteOwnAccount);
 
   // Sign-in page
