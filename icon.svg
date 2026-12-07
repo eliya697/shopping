@@ -1,12 +1,96 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#22c99b"/>
-      <stop offset="1" stop-color="#0b7d5f"/>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1FD1B5"/>
+      <stop offset="1" stop-color="#0A5F86"/>
     </linearGradient>
+    <radialGradient id="shine" cx="0.3" cy="0.2" r="0.7">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="basket" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#D3E6EE"/>
+    </linearGradient>
+    <linearGradient id="bottle" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DCE6F2"/>
+    </linearGradient>
+    <radialGradient id="tomato" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#FF7A6B"/>
+      <stop offset="1" stop-color="#D91E2A"/>
+    </radialGradient>
+    <radialGradient id="orange" cx="0.35" cy="0.3" r="0.75">
+      <stop offset="0" stop-color="#FFC15A"/>
+      <stop offset="1" stop-color="#F08A12"/>
+    </radialGradient>
+    <linearGradient id="carrot" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFA23A"/>
+      <stop offset="1" stop-color="#E8650C"/>
+    </linearGradient>
+    <radialGradient id="leaf" cx="0.4" cy="0.35" r="0.7">
+      <stop offset="0" stop-color="#7EE07A"/>
+      <stop offset="1" stop-color="#239A3B"/>
+    </radialGradient>
+    <linearGradient id="badge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFB547"/>
+      <stop offset="1" stop-color="#F27A0E"/>
+    </linearGradient>
+    <filter id="soft" x="-20%" y="-200%" width="140%" height="500%"><feGaussianBlur stdDeviation="7"/></filter>
   </defs>
-  <rect width="512" height="512" rx="96" fill="url(#g)"/>
-  <g transform="translate(256,266)" fill="#ffffff">
-    <text x="0" y="60" font-size="230" text-anchor="middle" font-family="Arial, sans-serif">🛒</text>
+
+  <rect id="bgRect" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <rect id="shineRect" width="512" height="512" rx="112" fill="url(#shine)"/>
+
+  <g id="art">
+    <ellipse cx="256" cy="424" rx="150" ry="12" fill="#03334a" opacity="0.4" filter="url(#soft)"/>
+
+    <!-- basket handle (behind the groceries) -->
+    <path d="M 146 250 C 146 52, 366 52, 366 250" stroke="#F2FBFF" stroke-width="18" fill="none" stroke-linecap="round"/>
+
+    <!-- carrot (leaning out to the right) -->
+    <g transform="rotate(14 340 200)">
+      <path d="M 312 250 L 362 150 Q 370 140 376 148 Q 380 156 374 166 L 340 256 Z" fill="url(#carrot)"/>
+      <path d="M 346 196 L 360 202 M 334 220 L 348 226" stroke="#C9550A" stroke-width="5" stroke-linecap="round"/>
+      <path d="M 374 150 Q 388 122 404 126 Q 392 138 380 154 Z" fill="#2FB14A"/>
+      <path d="M 372 146 Q 370 116 386 108 Q 384 128 378 150 Z" fill="#45C95B"/>
+    </g>
+
+    <!-- milk bottle -->
+    <rect x="222" y="122" width="34" height="22" rx="6" fill="#2F6FE0"/>
+    <path d="M 226 142 H 252 Q 254 160 270 174 Q 278 182 278 196 V 256 H 200 V 196 Q 200 182 208 174 Q 224 160 226 142 Z" fill="url(#bottle)"/>
+    <rect x="200" y="176" width="78" height="26" fill="#4A8CF5"/>
+    <path d="M 226 189 q 7 -8 14 0 q 7 8 14 0" stroke="#ffffff" stroke-width="5" fill="none" stroke-linecap="round"/>
+
+    <!-- leafy greens -->
+    <g transform="rotate(-28 158 214)"><ellipse cx="158" cy="214" rx="22" ry="48" fill="#2E9E45"/><path d="M158 252 V 176" stroke="#A8EBA2" stroke-width="4" stroke-linecap="round"/></g>
+    <g transform="rotate(-58 142 240)"><ellipse cx="142" cy="240" rx="18" ry="36" fill="#3DBA55"/><path d="M142 268 V 212" stroke="#B8F2B0" stroke-width="4" stroke-linecap="round"/></g>
+    <g transform="rotate(8 186 196)"><ellipse cx="186" cy="196" rx="24" ry="52" fill="url(#leaf)"/><path d="M186 238 V 154" stroke="#C4F5BC" stroke-width="4" stroke-linecap="round"/></g>
+
+    <!-- orange -->
+    <circle cx="322" cy="240" r="34" fill="url(#orange)"/>
+    <circle cx="312" cy="228" r="3" fill="#D97706" opacity="0.6"/>
+    <circle cx="330" cy="248" r="3" fill="#D97706" opacity="0.6"/>
+    <path d="M 322 206 Q 336 194 346 202 Q 336 212 322 208 Z" fill="#2FB14A"/>
+
+    <!-- tomato -->
+    <circle cx="256" cy="244" r="36" fill="url(#tomato)"/>
+    <ellipse cx="244" cy="230" rx="10" ry="7" fill="#ffffff" opacity="0.45"/>
+    <path d="M 256 210 l -14 -6 l 8 10 l -12 4 l 14 2 l 4 10 l 4 -10 l 14 -2 l -12 -4 l 8 -10 z" fill="#2FA845"/>
+
+    <!-- basket body -->
+    <path d="M 112 244 H 400 Q 414 244 410 258 L 380 386 Q 376 402 360 402 H 152 Q 136 402 132 386 L 102 258 Q 98 244 112 244 Z" fill="url(#basket)"/>
+    <path d="M 112 244 H 400 Q 414 244 410 258 L 406 270 H 106 L 102 258 Q 98 244 112 244 Z" fill="#ffffff"/>
+    <rect x="148" y="290" width="64" height="26" rx="13" fill="#17A99A" opacity="0.75"/>
+    <rect x="224" y="290" width="64" height="26" rx="13" fill="#17A99A" opacity="0.75"/>
+    <rect x="300" y="290" width="64" height="26" rx="13" fill="#17A99A" opacity="0.75"/>
+    <rect x="160" y="334" width="56" height="26" rx="13" fill="#17A99A" opacity="0.75"/>
+    <rect x="228" y="334" width="56" height="26" rx="13" fill="#17A99A" opacity="0.75"/>
+    <rect x="296" y="334" width="56" height="26" rx="13" fill="#17A99A" opacity="0.75"/>
+
+    <!-- check badge -->
+    <circle cx="134" cy="370" r="44" fill="#ffffff"/>
+    <circle cx="134" cy="370" r="36" fill="url(#badge)"/>
+    <path d="M 116 371 L 129 384 L 154 356" stroke="#ffffff" stroke-width="10" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
   </g>
 </svg>
