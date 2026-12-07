@@ -16,8 +16,8 @@
  * "model overloaded" under load. So the server
  *   - checks the key on startup and picks a model the key can actually use
  *     (result in the Render log and in GET /api/ai/status),
- *   - fails fast: a model that errors (429/5xx/timeout) rests for 60s and the next model is
- *     tried at once, with no backoff, so a question gets an answer or an error in seconds,
+ *   - falls back at once: a model that errors is skipped for a while (60s after a 429 quota
+ *     answer, 15s after anything else) and the next model is tried with no backoff,
  *   - retries without the JSON schema if Gemini rejects it, and parses JSON leniently,
  *   - tells the app *why* a call failed (`reason`, and a Hebrew `message`) instead of a bare 502.
  *
@@ -38,18 +38,30 @@ const LITE_CANDIDATES = ["gemini-flash-lite-latest", "gemini-2.5-flash-lite"];
 const LEGACY_IF_LISTED = ["gemini-1.5-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro"];
 const MAX_MAIN_MODELS = 3;
 const MAX_LITE_MODELS = 2;
-const MODEL_COOLDOWN_MS = 60000; // a model that failed is skipped (for everyone) this long
+/*
+ * A model that failed is skipped (for everyone) for a while. A 429 means the quota is
+ * spent: calling again before it refills only earns another 429. Anything else (503
+ * "overloaded", a slow first token, a network error, a garbled answer) is usually gone on
+ * the next question, so that rest is short: with a long one, a single slow answer made
+ * every question for the next minute fail at once with "busy".
+ */
+const QUOTA_COOLDOWN_MS = 60000;
+const BRIEF_COOLDOWN_MS = 15000;
 // Short answers are fast answers: the prompt asks for at most 8 products and the server enforces it.
 const MAX_ITEMS_PER_ANSWER = 8;
 /*
  * Time limits, per question. `attemptMs` caps one model, `budgetMs` all models together;
  * nothing sleeps between models. For streaming they time the wait for the first token only.
+ * Gemini 3 thinks before its first word, and a meal plan with a long list and history
+ * often takes more than 4s to start (on Render's small instance too). Cutting it off at
+ * 4s, with 1s left for the next model, turned slow answers into "busy" errors. The app
+ * keeps waiting meanwhile (the stream is open and pinged), so give each model room.
  * A photo gets longer: Gemini reads the whole image before it writes a word.
  * The non-streaming /chat (older app versions) must produce the entire JSON answer in time.
  */
 const TIMING = {
-  stream: { attemptMs: 4000, budgetMs: 5000 },
-  streamImage: { attemptMs: 8000, budgetMs: 10000 },
+  stream: { attemptMs: 15000, budgetMs: 30000 },
+  streamImage: { attemptMs: 25000, budgetMs: 40000 },
   legacy: { attemptMs: 12000, budgetMs: 15000 },
 };
 const MIN_ATTEMPT_MS = 1000; // less budget than this left: don't start another model
@@ -447,12 +459,15 @@ function parseLooseJson(text) {
 /*
  * Gemini 2.5+ "thinks" before answering, which is most of the wait for a simple
  * shopping answer. Turn it down where we know the setting: 2.5 Flash takes a token
- * budget (0 = off), Gemini 3 a level. Unknown models/aliases get the default, and a
- * model that rejects the setting is retried without it.
+ * budget (0 = off), Gemini 3 a level. The Flash "-latest" aliases point at a Gemini 3+
+ * model, so they get the level too (left at its default, the alias thought the longest of
+ * all). Unknown models get the default, and a model that rejects the setting is retried
+ * without it.
  */
 function thinkingConfigFor(model) {
   if (/^gemini-2\.5-flash/.test(model)) return { thinkingBudget: 0 };
   if (/^gemini-[3-9]/.test(model) && /flash/.test(model)) return { thinkingLevel: "low" };
+  if (/^gemini-flash(-lite)?-latest$/.test(model)) return { thinkingLevel: "low" };
   return null;
 }
 
@@ -486,7 +501,7 @@ async function callModel({ apiKey, model, contents, useSchema, useThinkingConfig
     const err = new GeminiError(classify(res.status, message), `${model} ${res.status}: ${redact(message)}`, res.status);
     err.detail = redact(message);
     err.model = model;
-    if (err.reason === "quota") err.retryAfterMs = retryDelayMs(body) || MODEL_COOLDOWN_MS;
+    if (err.reason === "quota") err.retryAfterMs = retryDelayMs(body) || QUOTA_COOLDOWN_MS;
     throw err;
   }
   const candidate = body.candidates && body.candidates[0];
@@ -505,14 +520,14 @@ function allCoolingDown() {
   const now = Date.now();
   const until = Math.min(...[...health.cooldown.values()].filter((t) => t > now));
   const err = new GeminiError("cooldown", "every model failed in the last minute");
-  err.retryAfterMs = Number.isFinite(until) ? Math.max(1000, until - now) : MODEL_COOLDOWN_MS;
+  err.retryAfterMs = Number.isFinite(until) ? Math.max(1000, until - now) : BRIEF_COOLDOWN_MS;
   return err;
 }
 
 /*
  * Fail-fast fallback: runs run({ model, useSchema, useThinkingConfig, timeoutMs }) on each
  * model in modelOrder() until one succeeds. A model that errors — quota, overloaded, timeout,
- * garbled answer, network — rests for MODEL_COOLDOWN_MS and the next model is tried right
+ * garbled answer, network — rests (QUOTA_COOLDOWN_MS or BRIEF_COOLDOWN_MS) and the next model is tried right
  * away: no retries on the same model, no sleeping. A 404 drops the model for good. Errors
  * another model can't fix (bad key, blocked content, cancelled) end the question at once.
  * `timing` is one of TIMING.
@@ -560,7 +575,7 @@ async function tryModels(run, timing = TIMING.legacy) {
           break;
         }
         if (COOLDOWN_REASONS.has(err.reason)) {
-          health.cooldown.set(model, Date.now() + MODEL_COOLDOWN_MS);
+          health.cooldown.set(model, Date.now() + (err.reason === "quota" ? QUOTA_COOLDOWN_MS : BRIEF_COOLDOWN_MS));
           cooled = true;
           if (err.reason === "quota") quotaError = err;
           break;
@@ -623,7 +638,7 @@ async function openStream({ apiKey, model, contents, useThinkingConfig, timeoutM
     const err = new GeminiError(classify(res.status, message), `${model} ${res.status}: ${redact(message)}`, res.status);
     err.detail = redact(message);
     err.model = model;
-    if (err.reason === "quota") err.retryAfterMs = retryDelayMs(body) || MODEL_COOLDOWN_MS;
+    if (err.reason === "quota") err.retryAfterMs = retryDelayMs(body) || QUOTA_COOLDOWN_MS;
     throw err;
   }
   return { res, model, controller, release: () => signal && signal.removeEventListener("abort", onCancel) };
@@ -857,7 +872,7 @@ function describeFailure(err) {
     return { status: 200, headers: {}, body: { reply: "אני לא יכול לעזור עם זה. אפשר לשאול אותי על ארוחות, מתכונים וקניות 🙂", sections: [] } };
   }
   if (reason === "quota") {
-    const retryAfter = Math.ceil((err.retryAfterMs || MODEL_COOLDOWN_MS) / 1000);
+    const retryAfter = Math.ceil((err.retryAfterMs || QUOTA_COOLDOWN_MS) / 1000);
     return {
       status: 429,
       headers: { "Retry-After": String(retryAfter) },
@@ -873,7 +888,7 @@ function describeFailure(err) {
     };
   }
   if (reason === "cooldown") {
-    const retryAfter = Math.ceil((err.retryAfterMs || MODEL_COOLDOWN_MS) / 1000);
+    const retryAfter = Math.ceil((err.retryAfterMs || BRIEF_COOLDOWN_MS) / 1000);
     return {
       status: 503,
       headers: { "Retry-After": String(retryAfter) },
@@ -895,7 +910,7 @@ function describeFailure(err) {
 
 /* What the user reads when a question fails (the app shows its own text for known reasons). */
 const FAILURE_MESSAGES = {
-  cooldown: "העוזר עמוס כרגע. נסו שוב בעוד דקה.",
+  cooldown: "העוזר עמוס כרגע. נסו שוב בעוד רגע.",
   timeout: "התשובה לקחה יותר מדי זמן. נסו שוב.",
   overloaded: "Gemini עמוס כרגע. נסו שוב בעוד רגע.",
   invalid_key: "מפתח ה-Gemini שמוגדר בשרת לא תקין, ולכן העוזר לא זמין.",

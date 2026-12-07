@@ -53,7 +53,7 @@ const good = JSON.stringify({ reply: "שקשוקה!", sections: [{ title: "שק�
   assert.equal(ai.health.model, "gemini-2.5-flash", "remembers the model that worked");
 
   // Overloaded: no retry on the same model and no pause — the next model at once, while
-  // the failed one rests for 60s.
+  // the failed one rests briefly (15s; only a 429 quota answer rests 60s).
   calls.length = 0;
   script = { "gemini-2.5-flash": [{ status: 503, body: { error: { message: "The model is overloaded" } } }], "gemini-3-flash": [answer(good)] };
   let t0 = Date.now();
@@ -61,12 +61,19 @@ const good = JSON.stringify({ reply: "שקשוקה!", sections: [{ title: "שק�
   assert.equal(res.reply, "שקשוקה!");
   assert.deepEqual(calls.map((c) => c.model), ["gemini-2.5-flash", "gemini-3-flash"]);
   assert(Date.now() - t0 < 1000, "no sleeping between models");
-  assert(ai.health.cooldown.get("gemini-2.5-flash") - Date.now() > 55000, "the failed model rests 60s");
+  const briefRest = ai.health.cooldown.get("gemini-2.5-flash") - Date.now();
+  assert(briefRest > 10000 && briefRest <= 15000, `an overloaded model rests 15s, not a minute (${briefRest}ms)`);
   calls.length = 0;
   script = { "gemini-3-flash": [answer(good)] };
   await ask();
   assert.deepEqual(calls.map((c) => c.model), ["gemini-3-flash"], "a resting model isn't called");
   ai.health.cooldown.clear();
+
+  // Streaming gives each model real time for its first token (Gemini 3 thinks first), and
+  // leaves a second model a full attempt: 4s/5s here turned slow answers into "busy" errors.
+  assert(ai.TIMING.stream.attemptMs >= 10000, "a model gets at least 10s to start answering");
+  assert(ai.TIMING.stream.budgetMs >= 2 * ai.TIMING.stream.attemptMs, "a fallback model gets a full attempt");
+  assert(ai.TIMING.streamImage.attemptMs >= ai.TIMING.stream.attemptMs, "a photo gets at least as long");
 
   // A hanging model times out after attemptMs (not the whole budget) and the next one answers.
   const legacyTiming = { ...ai.TIMING.legacy };
@@ -77,6 +84,8 @@ const good = JSON.stringify({ reply: "שקשוקה!", sections: [{ title: "שק�
   res = await ask();
   assert.equal(res.reply, "שקשוקה!");
   assert(Date.now() - t0 < 1000, `hang cut off at attemptMs (took ${Date.now() - t0}ms)`);
+  const timeoutRest = ai.health.cooldown.get("gemini-3-flash") - Date.now();
+  assert(timeoutRest > 10000 && timeoutRest <= 15000, `a slow model rests 15s, not a minute (${timeoutRest}ms)`);
   // Every model hangs: a clean "busy" error within the budget, never a 45s wait.
   ai.health.cooldown.clear();
   script = { "gemini-2.5-flash": ["hang"], "gemini-3-flash": ["hang"] };
@@ -150,7 +159,9 @@ const good = JSON.stringify({ reply: "שקשוקה!", sections: [{ title: "שק�
   // Speed: thinking is turned down where the setting is known, and dropped if a model rejects it.
   assert.deepEqual(ai.thinkingConfigFor("gemini-2.5-flash"), { thinkingBudget: 0 });
   assert.deepEqual(ai.thinkingConfigFor("gemini-3-flash"), { thinkingLevel: "low" });
-  assert.equal(ai.thinkingConfigFor("gemini-flash-latest"), null);
+  assert.deepEqual(ai.thinkingConfigFor("gemini-flash-latest"), { thinkingLevel: "low" });
+  assert.deepEqual(ai.thinkingConfigFor("gemini-flash-lite-latest"), { thinkingLevel: "low" });
+  assert.equal(ai.thinkingConfigFor("gemini-pro-latest"), null);
   calls.length = 0;
   script = { "gemini-3-flash": [{ status: 400, body: { error: { message: "Thinking level is not supported for this model." } } }, answer(good)] };
   res = await ask();
