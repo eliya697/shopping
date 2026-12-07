@@ -1418,7 +1418,8 @@ label.row, .row-btn { cursor: pointer; }
   animation: premiumSpin 7s linear infinite;
   will-change: transform; /* rotate on the compositor, never repaint */
 }
-html.is-scrolling .premium-card::before { animation-play-state: paused; }
+html.is-scrolling .premium-card::before,
+html.is-scrolling .btn-premium { animation-play-state: paused; }
 @keyframes premiumSpin { to { transform: rotate(360deg); } }
 .premium-badge {
   display: inline-block;
@@ -2010,14 +2011,13 @@ body[data-tab="lists"] .item-row { scroll-margin-bottom: calc(140px + var(--safe
  * ====================================================================== */
 /*
  * Each row is an independent box: a change inside one row never re-lays-out the
- * list, and rows scrolled far off screen are skipped entirely by the renderer
- * (content-visibility). `auto 66px` lets the browser remember each row's real size.
+ * list. No content-visibility: a shopping list is a few dozen rows, and skipping
+ * the off-screen ones only moved their layout and paint into the middle of the
+ * scroll (rows rendered as they came near the screen, mid-fling, on the phone's
+ * main thread), with the scroll height shifting whenever a row's real size
+ * differed from the placeholder guess.
  */
-.item-row {
-  contain: layout style paint;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 66px;
-}
+.item-row { contain: layout style paint; }
 /* A compositor layer only while a row is being dragged, not for every row all the time. */
 .item-row.swiping .item-content { will-change: transform; }
 .aisle-header, .checked-header { contain: layout style; }
@@ -2179,3 +2179,37 @@ img, svg { -webkit-user-drag: none; user-drag: none; }
   ::-webkit-scrollbar-track { background: transparent; }
 }
 :where(button, [role="button"], a, input, .switch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* ======================================================================
+ * Touch screens: smooth scrolling first
+ * ======================================================================
+ * On a phone GPU a live backdrop-filter is the most expensive thing on screen.
+ * The header, the dock and the add bar sit over content that scrolls under them,
+ * so each one re-blurred its backdrop on every frame of every scroll (two or three
+ * blur passes per frame), on top of three screen-sized orb layers drifting behind
+ * them. That GPU work is what made scrolling stutter on Android phones, everywhere
+ * in the app; the main thread was idle the whole time.
+ *
+ * So on touch screens the same surfaces get a near-opaque tint instead of a live
+ * blur (over the dark theme it looks almost the same), and the background stands
+ * still: the orbs stop drifting and are painted once into the single fixed
+ * background layer instead of being composited as three layers on every frame.
+ * Mouse and trackpad screens keep the full frosted effect.
+ */
+@media (pointer: coarse) {
+  :root {
+    --chrome-bg: rgba(26, 35, 54, 0.95);
+    --sheet-bg: rgba(17, 25, 44, 0.97);
+  }
+  :root[data-theme="light"] {
+    --chrome-bg: rgba(247, 249, 252, 0.95);
+    --sheet-bg: rgba(248, 250, 252, 0.98);
+  }
+  .glass, .bottom-nav, .toast, .modal-sheet, .confirm-sheet {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  /* Surfaces that content scrolls under: opaque enough that rows don't show through. */
+  .app-header.glass, .bottom-nav, .add-field.glass, .voice-panel.glass { background: var(--chrome-bg); }
+  .orb { animation: none; will-change: auto; backface-visibility: visible; }
+}
