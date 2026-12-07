@@ -46,9 +46,18 @@ jobs:
           PORT: 3000
           DB_PATH: ${{ runner.temp }}/ci.db
           ADMIN_SECRET_KEY: test-admin-secret-key-123
+        # /health answers 200 as soon as the server listens, while the database still
+        # connects and migrates in the background ("db":"connecting"); requests that need
+        # it get 503 until then. Starting the tests on the first 200 made the first test
+        # fail now and then. Wait for "db":"ready" instead.
         run: |
           node server.js > "$RUNNER_TEMP/server.log" 2>&1 &
-          for i in $(seq 1 30); do curl -sf http://localhost:3000/health >/dev/null && break; sleep 1; done
+          ready=""
+          for i in $(seq 1 120); do
+            if curl -sf http://localhost:3000/health | grep -q '"db":"ready"'; then ready=1; break; fi
+            sleep 0.5
+          done
+          [ -n "$ready" ] || { echo "server or database never became ready"; echo "--- server log ---"; cat "$RUNNER_TEMP/server.log"; exit 1; }
           npm test || { echo "--- server log ---"; cat "$RUNNER_TEMP/server.log"; exit 1; }
 
   deploy:
