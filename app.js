@@ -1858,7 +1858,7 @@
   function renderAccountUI() {
     $.appTitle.classList.toggle("hidden", !!account);
     $.listSwitcherBtn.classList.toggle("hidden", !account);
-    [$.connPill, $.homeConnPill].forEach((pill) => pill.classList.toggle("hidden", !account));
+    [$.connPill, $.homeConnPill].forEach((pill) => pill.classList.toggle("hidden", !showsConnection()));
     $.menuShareBtn.classList.toggle("hidden", !BACKEND_URL);
     $.menuMembersBtn.classList.toggle("hidden", !account);
     if (activeTab === "home") renderHome();
@@ -1905,6 +1905,8 @@
   }
 
   function renderConnPill() {
+    const show = showsConnection();
+    [$.connPill, $.homeConnPill].forEach((pill) => pill.classList.toggle("hidden", !show));
     let text;
     if (syncStatus === "online") {
       text = pendingCount ? `מסתנכרן ${pendingCount}…` : "מחובר";
@@ -1914,7 +1916,7 @@
       text = pendingCount ? `מסתנכרן · ${pendingCount} ממתינים` : "מסתנכרן…";
     }
     const syncing = syncStatus === "connecting" || syncStatus === "waking" || (syncStatus === "online" && pendingCount > 0);
-    $.syncBar.classList.toggle("hidden", !syncing);
+    $.syncBar.classList.toggle("hidden", !show || !syncing);
     [$.connPill, $.homeConnPill].forEach((pill) => {
       pill.querySelector(".conn-text").textContent = text;
       pill.querySelector(".sync-dot").className = "sync-dot " + syncStatus;
@@ -1932,6 +1934,13 @@
    */
   const ROLE_LABEL = { owner: "👑 בעלים", user: "חבר" };
   const isOwnerAccount = () => !!(account && account.isAdmin && account.role === "owner");
+
+  /*
+   * Connection details (the status dot, the sync bar under the header, "the server is
+   * waking up") are a developer's tool: only the app owner sees them. Everyone else
+   * just uses the app; their changes are kept on the device and sync on their own.
+   */
+  const showsConnection = () => isOwnerAccount();
 
   /*
    * Merge a user object from the server (register, pairing, socket session, rename).
@@ -2005,6 +2014,7 @@
     // Regular users get no admin UI at all, not a disabled one.
     $.ownerToolsSection.classList.toggle("hidden", !owner);
     $.premiumSection.classList.toggle("hidden", !owner);
+    if (signedIn) renderConnPill(); // the role decides whether the connection status shows
     renderNotifySetting(); // its text depends on being signed in
   }
 
@@ -2121,13 +2131,16 @@
     if (document.activeElement !== $.usernameInput) $.usernameInput.value = name;
     updateSaveNameBtn();
     $.syncStatusText.innerHTML = "";
-    const dot = document.createElement("span");
-    dot.className = "sync-dot " + syncStatus;
-    $.syncStatusText.appendChild(dot);
-    const short = { online: "מחובר", connecting: "מתחבר…", waking: "השרת מתעורר…", offline: "לא מקוון" }[syncStatus];
-    const listCount = lists.length > 1 ? ` · ${lists.length} רשימות` : "";
-    const google = account.googleLinked ? ` · ${account.email || "Google"} ✓` : "";
-    $.syncStatusText.appendChild(document.createTextNode(short + listCount + google));
+    const parts = [];
+    if (showsConnection()) {
+      const dot = document.createElement("span");
+      dot.className = "sync-dot " + syncStatus;
+      $.syncStatusText.appendChild(dot);
+      parts.push({ online: "מחובר", connecting: "מתחבר…", waking: "השרת מתעורר…", offline: "לא מקוון" }[syncStatus]);
+    }
+    if (lists.length > 1) parts.push(`${lists.length} רשימות`);
+    if (account.googleLinked) parts.push(`${account.email || "Google"} ✓`);
+    $.syncStatusText.appendChild(document.createTextNode(parts.join(" · ")));
     $.syncDetailText.textContent = pendingCount
       ? `${pendingCount} שינויים שמורים במכשיר וממתינים לשליחה`
       : syncStatus === "online" ? "כל השינויים נשמרו בשרת" : "הרשימות שמורות במכשיר וזמינות גם בלי חיבור";
@@ -2752,7 +2765,7 @@
     let code = inviteCodes.get(activeListId);
     if (!code) {
       $.homeInviteBtn.classList.add("loading");
-      if (syncStatus !== "online") showToast("השרת מתעורר, מכינים קישור הזמנה…", 8000);
+      if (syncStatus !== "online") showToast("מכינים קישור הזמנה…", 8000);
       code = await (prefetchInviteCode() || loadInviteCode());
       $.homeInviteBtn.classList.remove("loading");
       if (!code) {
@@ -3031,7 +3044,7 @@
     client.on("status", (status) => {
       syncStatus = status;
       renderAccountUI();
-      if (status === "waking" && !wakeToastShown) {
+      if (status === "waking" && !wakeToastShown && showsConnection()) {
         wakeToastShown = true;
         showToast("השרת מתעורר… הרשימה זמינה ותסתנכרן בעוד רגע", 3500);
       }
@@ -3442,7 +3455,7 @@
    * SERVER_UNAVAILABLE while the database connects. Those are retried for up to
    * ~100s, with onWaking() showing a friendly status instead of an error.
    */
-  const WAKING_TEXT = "השרת מתעורר, מיד מתחברים…";
+  const WAKING_TEXT = "מתחברים, עוד רגע…";
   async function backendFetch(path, options = {}, onWaking = (text) => setWelcomeStatus(text)) {
     const deadline = Date.now() + 100000;
     const slow = setTimeout(() => onWaking(WAKING_TEXT), 3000);
