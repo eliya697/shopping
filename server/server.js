@@ -13,6 +13,7 @@ const pairingRouter = require("./pairing");
 const authRouter = require("./auth");
 const { createNotifier, pushRouter } = require("./notify");
 const { slidingWindow } = require("./rate-limit");
+const { startKeepAlive } = require("./keep-alive");
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -84,8 +85,10 @@ app.use(express.json({ limit: "10kb" }));
 
 app.get("/", (_req, res) => res.type("text").send("Shopping list server is running."));
 /*
- * Health / keep-alive pings (Render's health check, cron-job.org, the app's wake-up ping).
+ * Health / keep-alive pings (Render's health check, cron-job.org, the app's wake-up ping,
+ * the server's own keep-alive in keep-alive.js).
  * Always 200, even during a cold start, and never touches the database; `db` tells its state.
+ * A 503 on this path therefore comes from Render (service asleep, waking or suspended), not from here.
  * GET and HEAD both work (Express answers HEAD for GET routes).
  */
 app.get(["/api/ping", "/health"], (_req, res) => {
@@ -169,6 +172,7 @@ server.listen(PORT, () => {
 });
 store.init(); // connects + migrates in the background, retrying until the database answers
 aiRouter.checkGemini(); // logs whether the Gemini key works and which model will be used
+const keepAlive = startKeepAlive(); // on Render only: pings our own public URL so the free instance never idles
 
 /*
  * Render stops (or spins down) the instance with SIGTERM. Notifications still in their
@@ -180,6 +184,7 @@ async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
   setTimeout(() => process.exit(0), 10000).unref();
+  keepAlive.stop();
   io.close();
   const closed = new Promise((resolve) => server.close(resolve));
   await notifier.flushAll().catch(() => {});

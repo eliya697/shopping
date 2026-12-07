@@ -283,7 +283,11 @@ Users on the old version (cache `shopping-list-v2`) have no banner code yet, so 
 
    `PORT` is set by Render automatically.
 
-   **Keep-alive (optional):** Render's free instance sleeps after ~15 idle minutes. To keep it awake, point [cron-job.org](https://cron-job.org) at `https://<your-service>.onrender.com/api/ping` (or `/health`) every 10 minutes. Both return `200 {"status":"ok","timestamp":…}`, accept GET and HEAD, and never touch the database.
+   **Keep-alive:** Render's free instance sleeps after 15 idle minutes, and while it is asleep or waking up Render answers with **503** (the server's own `/api/ping` and `/health` always return `200 {"status":"ok","timestamp":…}`, accept GET and HEAD, and never touch the database). Two layers keep it awake:
+   - **The server pings itself** (`server/keep-alive.js`): every 5 minutes it requests its own public URL (`RENDER_EXTERNAL_URL`, which Render sets), which counts as inbound traffic. It runs as long as the process does and restarts with it. Set `KEEP_ALIVE=off` to stop it.
+   - **An external pinger wakes it** if it ever does fall asleep: point [cron-job.org](https://cron-job.org) at `https://<your-service>.onrender.com/api/ping` every 10 minutes. cron-job.org **switches a job off after about 25 failures**, so turn on its email notifications for failures and for the job being disabled.
+
+   An always-on free service uses ~744 of the workspace's 750 free instance hours a month: keep only one free web service running in that Render workspace, or every free service there is suspended (503) until the 1st.
 4. After the deploy, open `https://<your-service>.onrender.com/health` and check that it returns `{"ok":true,...}`.
 
 > ⚠️ **Persistence:** Render's free plan has an ephemeral disk that is wiped whenever the instance spins down, so the data lives in **Turso** instead. Create the database once:
