@@ -36,6 +36,14 @@ const next = (s, ev, ms = 2000) => new Promise((r, j) => { const t = setTimeout(
   // Invite code: Bob joins by code (lowercase + dash tolerated)
   const { code } = await emit(A.s, "list:share_code", { listId: pharmacy });
   assert.match(code, /^[A-Z2-9]{8}$/);
+  // Invite preview (no sign-in): the list's name and its owner, for the welcome screen.
+  const preview = await fetch(URL + "/api/invite/" + code.toLowerCase());
+  assert.equal(preview.status, 200);
+  const shown = await preview.json();
+  assert.equal(shown.listName, "בית מרקחת");
+  assert.equal(shown.ownerName, "Alice");
+  assert.equal(shown.memberCount, 1);
+  assert.equal((await fetch(URL + "/api/invite/ZZZZZZZZ")).status, 404);
   await emit(A.s, "join:list", { listId: pharmacy });
   const joinedEvt = next(A.s, "list:member_joined");
   const membersEvt = next(A.s, "list:members");
@@ -50,6 +58,7 @@ const next = (s, ev, ms = 2000) => new Promise((r, j) => { const t = setTimeout(
   assert.equal((await emit(B.s, "list:share_code", { listId: pharmacy, regenerate: true })).ok, false);
   const regen = await emit(A.s, "list:share_code", { listId: pharmacy, regenerate: true });
   assert.notEqual(regen.code, code);
+  assert.equal((await fetch(URL + "/api/invite/" + code)).status, 404, "an old code shows nothing");
 
   // Rename propagates
   await emit(B.s, "join:list", { listId: pharmacy });

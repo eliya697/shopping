@@ -268,6 +268,12 @@
         for (let k = same.length - 1; k >= 0; k--) this.queue.splice(same[k], 1);
         return true;
       }
+      // Deleted, then brought back with "undo" before the delete went out: the server
+      // still has the item, so neither op needs to reach it.
+      if (entry.event === "item:add" && last.event === "item:delete") {
+        this.queue.splice(same[same.length - 1], 1);
+        return true;
+      }
       return false;
     }
 

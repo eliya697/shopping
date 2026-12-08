@@ -6,8 +6,10 @@
  *   Device A (signed in):  POST /api/pair/start    Authorization: Bearer <token>  -> { code, expiresAt }
  *   Device B (new):        POST /api/pair/redeem   { code }                       -> { token, user, lists }
  *
- * The database stores only a hash of each account's token, so the code carries
- * device A's token in memory: single use, gone after 5 minutes or a restart.
+ * The code lives in memory (single use, gone after 5 minutes or a restart) and redeeming
+ * it gives device B a token of its own, so each device can later be signed out alone
+ * (password change, "sign out other devices"). Device A's token is kept with the code
+ * only to check that A is still signed in when B redeems it.
  * Wrong guesses are rate-limited per IP and globally, so the 1,000,000-code space
  * can't be swept in the 5-minute window.
  */
@@ -98,7 +100,8 @@ function pairingRouter() {
     if (!user) return res.status(404).json({ error: "account no longer exists", code: "INVALID_CODE" });
 
     store.touchUser(user.userId).catch(() => {});
-    res.json({ token: entry.token, user, lists: await store.getListsForUser(user.userId) });
+    const token = await store.issueDeviceToken(user.userId);
+    res.json({ token, user, lists: await store.getListsForUser(user.userId) });
   });
 
   return router;

@@ -278,18 +278,11 @@ function adminRouter(sockets, requireAdmin) {
     res.json({ ok: true, deleted, lists: Object.keys(byList).length, cutoff });
   }));
 
-  /* Deletes accounts unused for 90 days that hold nothing (see store.findAbandonedAccounts). */
+  /* Deletes accounts unused for 90 days that hold nothing (also runs daily: startDailyCleanup). */
   router.post("/cleanup-accounts", handle(async (_req, res) => {
-    const ids = await store.findAbandonedAccounts(ABANDONED_AGE_MS);
-    let deleted = 0;
-    for (const userId of ids) {
-      const result = await store.adminDeleteUser(userId);
-      if (!result) continue;
-      await sockets.userDeleted(result);
-      deleted++;
-    }
+    const { deleted, more } = await removeAbandonedAccounts(sockets);
     console.log(`[admin] removed ${deleted} abandoned accounts`);
-    res.json({ ok: true, deleted, more: ids.length >= 500 });
+    res.json({ ok: true, deleted, more });
   }));
 
   router.get("/export", handle(async (_req, res) => {
@@ -300,6 +293,42 @@ function adminRouter(sockets, requireAdmin) {
   }));
 
   return router;
+}
+
+/* Deletes accounts unused for 90 days that hold nothing (see store.findAbandonedAccounts), up to 500 at a time. */
+async function removeAbandonedAccounts(sockets) {
+  const ids = await store.findAbandonedAccounts(ABANDONED_AGE_MS);
+  let deleted = 0;
+  for (const userId of ids) {
+    const result = await store.adminDeleteUser(userId);
+    if (!result) continue;
+    await sockets.userDeleted(result);
+    deleted++;
+  }
+  return { deleted, more: ids.length >= 500 };
+}
+
+/*
+ * The same account cleanup once a day on its own (first a few minutes after start), so
+ * the database doesn't depend on someone pressing the button. Only accounts that hold
+ * nothing are removed; checked items are never purged automatically.
+ */
+const DAILY_MS = 24 * 60 * 60 * 1000;
+function startDailyCleanup(sockets, { firstDelayMs = 5 * 60 * 1000 } = {}) {
+  const run = async () => {
+    if (!store.isReady()) return;
+    try {
+      const { deleted } = await removeAbandonedAccounts(sockets);
+      if (deleted) console.log(`[cleanup] removed ${deleted} abandoned accounts`);
+    } catch (err) {
+      console.error("[cleanup] abandoned accounts failed:", err.message);
+    }
+  };
+  const first = setTimeout(run, firstDelayMs);
+  const timer = setInterval(run, DAILY_MS);
+  first.unref();
+  timer.unref();
+  return { stop() { clearTimeout(first); clearInterval(timer); } };
 }
 
 /* Startup diagnostics for server.js. Safe to log: no key material, only name/length/reason. */
@@ -320,5 +349,6 @@ function describeAdminConfig() {
 
 module.exports = adminRouter;
 module.exports.describeAdminConfig = describeAdminConfig;
+module.exports.startDailyCleanup = startDailyCleanup;
 module.exports.loadAdminKey = loadAdminKey;
 module.exports.verifyAdminSession = (token) => ENABLED && verifyToken(token);

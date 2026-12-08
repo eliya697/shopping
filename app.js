@@ -177,13 +177,13 @@
     "startShoppingText", "familyText", "memberStack", "homeInviteBtn", "homeMembersBtn", "chefPrompts",
     "homeChefBtn", "homeFridgeBtn", "homeListsSection", "homeLists", "homeTemplatesBtn", "homeOrderBtn",
     "homeNewListBtn", "familyBadge", "badgeStack", "familyBadgeText",
-    // phone quick actions
-    "fabBtn", "quickActionsOverlay", "closeQuickActionsBtn", "qaNewListBtn", "qaTemplatesBtn", "qaOrderBtn",
+    // phone home: add-item button
+    "fabBtn",
     // lists & management tab
     "manageLists", "manageNewListBtn", "manageInviteBtn", "manageInviteSub", "manageTemplatesBtn", "manageOrderBtn",
     // tabs & profile
     "bottomNav", "profileGuestSection", "profileSyncBtn", "profileAccountSection", "profileSyncSection",
-    "syncDetailText", "syncNowBtn", "deviceSection", "saveAccountSection", "saveWithEmailBtn", "signInMethodsSection",
+    "syncDetailText", "syncNowBtn", "deviceSection", "signOutOthersBtn", "saveAccountSection", "saveWithEmailBtn", "signInMethodsSection",
     "googleMethodSub", "emailMethodSub", "addPasswordBtn", "changePasswordBtn", "notifyTestBtn", "deleteAccountBtn",
     "profilePrivacyLink", "passwordOverlay", "closePasswordBtn", "passwordForm", "passwordUserField",
     "currentPasswordInput", "newPasswordInput", "passwordStatus", "passwordSaveBtn",
@@ -221,7 +221,7 @@
     // welcome
     "welcomeOverlay", "closeWelcomeBtn", "welcomeText", "registerPanel", "linkPanel", "welcomeNameInput",
     "registerBtn", "showLinkPanelBtn", "linkCodeInput", "linkDeviceBtn", "welcomeStatus", "skipWelcomeBtn",
-    "authBackBtn", "authInvite", "emailPanel", "forgotPanel", "emailSignupBtn", "emailLoginBtn",
+    "authBackBtn", "authInvite", "inviteTitle", "inviteText", "emailPanel", "forgotPanel", "emailSignupBtn", "emailLoginBtn",
     "authTabRegister", "authTabLogin", "emailForm", "authNameField", "authEmailInput", "authPasswordInput",
     "authPasswordHint", "forgotBtn", "forgotStepEmail", "forgotStepCode", "forgotNoMail", "forgotEmailInput",
     "forgotSendBtn", "forgotSentText", "resetCodeInput", "resetPasswordInput", "resetSubmitBtn", "forgotResendBtn",
@@ -694,6 +694,7 @@
       case "add": {
         const idx = items.findIndex((i) => i.id === op.item.id);
         if (idx >= 0) items[idx] = { ...items[idx], ...op.item };
+        else if (Number.isInteger(op.at)) items.splice(Math.min(op.at, items.length), 0, op.item); // undo of a delete
         else items.push(op.item);
         break;
       }
@@ -902,11 +903,12 @@
         if (!byCat.has(i.category)) byCat.set(i.category, []);
         byCat.get(i.category).push(i);
       });
-      let step = 0;
-      storeOrder.forEach((key) => {
+      // A section keeps its number from the walking order (the aisle-order sheet), so
+      // "מעבר 4" stays 4 while the sections before it empty out during shopping.
+      storeOrder.forEach((key, index) => {
         const group = byCat.get(key);
         if (!group) return;
-        nodes.push(aisleHeader(key, ++step, group.length));
+        nodes.push(aisleHeader(key, index + 1, group.length));
         group.forEach((i) => nodes.push(upsertRow(i).row));
       });
     } else {
@@ -1313,8 +1315,14 @@
       showToast(`"${duplicate.name}" כבר ברשימה`);
       pulseRow(duplicate.id);
     } else if (added.length > 1) {
-      showToast(`נוספו ${added.length} פריטים`);
+      showToast(`נוספו ${added.length} פריטים`, 5000, { label: "ביטול", fn: () => undoAdded(added) });
     }
+  }
+
+  /* Undo for a batch the user just added (a typed list, a dictated one): removes what is still there. */
+  function undoAdded(added) {
+    added.forEach((i) => { if (items.some((x) => x.id === i.id)) commit({ type: "delete", id: i.id }); });
+    showToast("ההוספה בוטלה");
   }
 
   /* ---------- Check-off micro-interaction: pop, confetti, strikethrough, haptics ---------- */
@@ -1388,8 +1396,43 @@
     haptic([30]);
   }
 
+  /*
+   * Deleting is one swipe or tap, so it can be undone for a few seconds. Several deletes
+   * in a row share one toast, and "ביטול" brings all of them back where they were.
+   */
+  const UNDO_DELETE_MS = 5000;
+  let recentlyDeleted = [];
+  let recentlyDeletedTimer = null;
+
   function deleteItem(id) {
+    const index = items.findIndex((i) => i.id === id);
+    if (index < 0) return;
+    const item = { ...items[index] };
     commit({ type: "delete", id });
+
+    recentlyDeleted.push({ item, index });
+    clearTimeout(recentlyDeletedTimer);
+    recentlyDeletedTimer = setTimeout(() => { recentlyDeleted = []; }, UNDO_DELETE_MS);
+    const batch = recentlyDeleted;
+    toast({
+      key: "deleted",
+      text: batch.length === 1 ? `"${item.name}" נמחק` : `${batch.length} פריטים נמחקו`,
+      ms: UNDO_DELETE_MS,
+      action: {
+        label: "ביטול",
+        fn: () => {
+          recentlyDeleted = [];
+          batch.slice().reverse().forEach((d) => restoreItem(d.item, d.index));
+        },
+      },
+    });
+  }
+
+  /* Puts a deleted item back as it was: same id, fields, place and checked state. */
+  function restoreItem(item, index) {
+    if (items.some((i) => i.id === item.id)) return;
+    commit({ type: "add", item: { ...item }, at: index });
+    if (item.bought) commit({ type: "toggle", id: item.id, bought: true });
   }
 
   function clearBought() {
@@ -1672,13 +1715,7 @@
     revealAdded(added[added.length - 1]);
     const names = added.map((i) => i.name).join(", ");
     const already = skipped.length ? ` (כבר ברשימה: ${skipped.join(", ")})` : "";
-    showToast(`נוספו: ${names}${already}`, 6000, {
-      label: "ביטול",
-      fn: () => {
-        added.forEach((i) => { if (items.some((x) => x.id === i.id)) commit({ type: "delete", id: i.id }); });
-        showToast("ההוספה בוטלה");
-      },
-    });
+    showToast(`נוספו: ${names}${already}`, 6000, { label: "ביטול", fn: () => undoAdded(added) });
   }
 
   function setupVoice() {
@@ -1905,26 +1942,48 @@
     return memberCount > 1 ? `משותפת עם ${memberCount - 1}` : "רק את/ה";
   }
 
+  /*
+   * Everyone else sees the pill only once changes have waited a while (no signal in the
+   * store, the server down): "3 pending" says their edits are safe on the phone, not lost.
+   */
+  const STUCK_PENDING_MS = 30000;
+  let pendingSince = 0;
+  let pendingTimer = null;
+  function trackPending() {
+    if (!pendingCount) {
+      pendingSince = 0;
+      clearTimeout(pendingTimer);
+      return;
+    }
+    if (pendingSince) return;
+    pendingSince = Date.now();
+    clearTimeout(pendingTimer);
+    pendingTimer = setTimeout(renderConnPill, STUCK_PENDING_MS + 50);
+  }
+  const pendingStuck = () => pendingCount > 0 && pendingSince > 0 && Date.now() - pendingSince >= STUCK_PENDING_MS;
+
   function renderConnPill() {
-    const show = showsConnection();
+    trackPending();
+    const show = showsConnection() || pendingStuck();
     [$.connPill, $.homeConnPill].forEach((pill) => pill.classList.toggle("hidden", !show));
     let text;
+    const waiting = pendingCount === 1 ? "1 ממתין" : `${pendingCount} ממתינים`;
     if (syncStatus === "online") {
       text = pendingCount ? `מסתנכרן ${pendingCount}…` : "מחובר";
     } else if (syncStatus === "offline") {
-      text = pendingCount ? `לא מקוון · ${pendingCount} ממתינים` : "לא מקוון";
+      text = pendingCount ? `לא מקוון · ${waiting}` : "לא מקוון";
     } else {
-      text = pendingCount ? `מסתנכרן · ${pendingCount} ממתינים` : "מסתנכרן…";
+      text = pendingCount ? `מסתנכרן · ${waiting}` : "מסתנכרן…";
     }
     const syncing = syncStatus === "connecting" || syncStatus === "waking" || (syncStatus === "online" && pendingCount > 0);
-    $.syncBar.classList.toggle("hidden", !show || !syncing);
+    $.syncBar.classList.toggle("hidden", !showsConnection() || !syncing);
     [$.connPill, $.homeConnPill].forEach((pill) => {
       pill.querySelector(".conn-text").textContent = text;
       pill.querySelector(".sync-dot").className = "sync-dot " + syncStatus;
       pill.classList.remove("online", "offline", "connecting", "waking");
       pill.classList.add(syncStatus);
       pill.classList.toggle("pending", !!pendingCount);
-      pill.title = STATUS_TEXT[syncStatus] + (pendingCount ? ` (${pendingCount} שינויים ממתינים)` : "");
+      pill.title = STATUS_TEXT[syncStatus] + (pendingCount === 1 ? " (שינוי אחד ממתין)" : pendingCount ? ` (${pendingCount} שינויים ממתינים)` : "");
     });
   }
 
@@ -1939,7 +1998,8 @@
   /*
    * Connection details (the status dot, the sync bar under the header, "the server is
    * waking up") are a developer's tool: only the app owner sees them. Everyone else
-   * just uses the app; their changes are kept on the device and sync on their own.
+   * just uses the app; their changes are kept on the device and sync on their own
+   * (the pill shows up for them only when changes are stuck: see pendingStuck).
    */
   const showsConnection = () => isOwnerAccount();
 
@@ -2129,6 +2189,7 @@
     paintAvatar($.profileAvatar, initials(name));
     renderRole();
     renderSignInMethods();
+    renderSignOutOthers();
     if (document.activeElement !== $.usernameInput) $.usernameInput.value = name;
     updateSaveNameBtn();
     $.syncStatusText.innerHTML = "";
@@ -2170,6 +2231,30 @@
     $.emailMethodSub.textContent = account.loginEmail ? `${account.loginEmail} ✓` : "לא הוגדר";
     $.addPasswordBtn.classList.toggle("hidden", !!account.loginEmail);
     $.changePasswordBtn.classList.toggle("hidden", !account.hasPassword);
+  }
+
+  /*
+   * Lost phone: every other device of the account is signed out (they can sign back in
+   * with Google / the email). Offered only to accounts that have a way back in.
+   */
+  function renderSignOutOthers() {
+    const saved = !!(account && (account.googleLinked || account.loginEmail));
+    $.signOutOthersBtn.classList.toggle("hidden", !saved);
+  }
+  function signOutOtherDevices() {
+    if (!account) return;
+    showConfirm("לנתק את החשבון מכל המכשירים האחרים? המכשיר הזה יישאר מחובר. במכשירים האחרים יצטרכו להתחבר שוב.", async () => {
+      try {
+        const res = await backendFetch("/api/auth/sign-out-others", {
+          method: "POST",
+          headers: { Authorization: "Bearer " + account.token },
+        }, () => {});
+        if (!res.ok) throw new Error(res.body.error || "failed");
+        toast({ text: "כל המכשירים האחרים נותקו", icon: "📵", ms: 3500 });
+      } catch (e) {
+        showToast("הניתוק נכשל. בדקו את החיבור ונסו שוב.", 4000);
+      }
+    });
   }
 
   /* Add an email + password to this account (the server keeps the same account and lists). */
@@ -2214,7 +2299,7 @@
       closeSheet($.passwordOverlay);
       $.currentPasswordInput.value = "";
       $.newPasswordInput.value = "";
-      toast({ text: "הסיסמה עודכנה", icon: "🔑", ms: 3000 });
+      toast({ text: "הסיסמה עודכנה. מכשירים אחרים יצטרכו להתחבר שוב.", icon: "🔑", ms: 4000 });
     } catch (e) {
       setPasswordStatus(unreachableText(e), true);
     } finally {
@@ -2432,7 +2517,9 @@
     const remaining = items.filter((i) => !i.bought).length;
     const pct = total ? Math.round(((total - remaining) / total) * 100) : 0;
     $.homeRingFill.style.strokeDasharray = `${pct} 100`;
-    $.homeRingText.textContent = `${pct}%`;
+    // An empty list has no progress to show: a cart, not "0%" (and no dot on the ring).
+    $.homeRingText.textContent = total ? `${pct}%` : "🛒";
+    $.homeRingFill.style.visibility = total ? "" : "hidden";
     if (!total) {
       $.homeRemaining.textContent = "הרשימה ריקה";
       $.homeProgressSub.textContent = "הוסיפו פריטים — בהקלדה, בקול או מה-AI Chef";
@@ -2469,7 +2556,8 @@
     const shared = members.length > 1;
     $.familyBadge.classList.toggle("hidden", !BACKEND_URL);
     $.familyBadge.classList.toggle("shared", shared);
-    $.familyBadgeText.textContent = shared ? sharingText() : "הזמנה";
+    // One short word next to the faces: the header has no room for "Dana's list" (the full text is in the label).
+    $.familyBadgeText.textContent = shared ? "משותפת" : "הזמנה";
     $.familyBadge.setAttribute("aria-label", shared ? `משפחה ושיתוף: ${sharingText()}` : "הזמנת בני הבית לרשימה");
     $.familyText.textContent = !BACKEND_URL
       ? "שיתוף זמין כשהאפליקציה מחוברת לשרת"
@@ -3290,18 +3378,61 @@ ${url}`;
 
   function openWelcome(message, panel = "main", { invite } = {}) {
     const inviting = invite !== undefined ? !!invite : !account && !!readJSON(STORAGE_KEYS.pendingJoin, null);
-    $.welcomeText.textContent = message != null ? message : inviting ? "" : WELCOME_DEFAULT;
+    let text = message != null ? message : inviting ? "" : WELCOME_DEFAULT;
+    // "The items already on the list will be kept" only means something when there are some.
+    if (!items.length) text = text.replace(/\s*הפריטים שכבר ברשימה[^.]*\./, "");
+    $.welcomeText.textContent = text;
     $.authInvite.classList.toggle("hidden", !inviting);
+    if (inviting) showInvitePreview();
     $.welcomeOverlay.dataset.invite = inviting ? "1" : "";
     $.skipWelcomeBtn.textContent = account ? "לא עכשיו" : inviting ? "הצטרפות כאורח/ת, בלי חשבון" : "המשך בלי חשבון";
     openSheet($.welcomeOverlay);
     showAuthPanel(panel === "register" ? "main" : panel);
     $.welcomeOverlay.querySelector(".auth-scroll").scrollTop = 0;
   }
+  /*
+   * "You're invited to Dana's list 'Home'": the server tells the list's name and owner
+   * for the invite code (a cold start can take a while; the card updates when it answers).
+   */
+  const INVITE_TEXT = { title: "הוזמנת לרשימה משותפת", text: "התחברו או צרו חשבון — ותצטרפו לרשימה מיד." };
+  let invitePreview = { code: null, title: null, text: null };
+  function paintInvite(view) {
+    $.inviteTitle.textContent = view.title || INVITE_TEXT.title;
+    $.inviteText.textContent = view.text || INVITE_TEXT.text;
+  }
+  function showInvitePreview() {
+    const code = readJSON(STORAGE_KEYS.pendingJoin, null);
+    if (code && invitePreview.code === code) return paintInvite(invitePreview); // known, or still asking
+    paintInvite({});
+    if (!code || !BACKEND_URL) return;
+    invitePreview = { code, title: null, text: null };
+    backendFetch(`/api/invite/${encodeURIComponent(code)}`, {}, () => {})
+      .then((res) => {
+        if (invitePreview.code !== code) return;
+        if (res.ok) {
+          const { listName, ownerName } = res.body;
+          const name = listName ? `"${listName}"` : "";
+          invitePreview.title = ownerName ? `הוזמנת לרשימה ${name} של ${ownerName}`.replace("  ", " ") : name ? `הוזמנת לרשימה ${name}` : null;
+        } else if (res.status === 404) {
+          invitePreview.title = "הקישור להזמנה כבר לא פעיל";
+          invitePreview.text = "בקשו קישור חדש ממי ששלח לכם אותו. אפשר להמשיך גם בלי.";
+        } else {
+          invitePreview.code = null; // busy or rate-limited: try again next time
+          return;
+        }
+        const stillShown = isOpen($.welcomeOverlay) && $.welcomeOverlay.dataset.invite === "1"
+          && readJSON(STORAGE_KEYS.pendingJoin, null) === code;
+        if (stillShown) paintInvite(invitePreview);
+      })
+      .catch(() => { if (invitePreview.code === code) invitePreview.code = null; });
+  }
+
+  let offlineReadyPending = false; // the "works offline" toast, held while this screen is open
   function closeWelcome() {
     closeSheet($.welcomeOverlay);
     writeJSON(STORAGE_KEYS.welcomeSeen, true);
     setWelcomeStatus("");
+    if (offlineReadyPending) setTimeout(showOfflineReady, 600);
   }
   function showAuthPanel(panel) {
     authPanel = AUTH_PANELS[panel] ? panel : "main";
@@ -4039,18 +4170,11 @@ ${url}`;
     else makeListTogether();
   });
 
-  // Phone quick actions: the FAB's sheet hands off to the sheet each row opens.
-  wireSheet($.quickActionsOverlay, $.closeQuickActionsBtn);
+  // Phone home "+": straight to typing a new item, like the "+" in the shopping view.
   $.fabBtn.addEventListener("click", () => {
     haptic([12]);
-    $.qaNewListBtn.classList.toggle("hidden", !BACKEND_URL);
-    openSheet($.quickActionsOverlay);
-  });
-  [[$.qaNewListBtn, openNewList], [$.qaTemplatesBtn, openTemplates], [$.qaOrderBtn, openOrder]].forEach(([btn, open]) => {
-    btn.addEventListener("click", () => {
-      closeSheet($.quickActionsOverlay);
-      open();
-    });
+    openShop();
+    $.newItemInput.focus();
   });
 
   $.manageNewListBtn.addEventListener("click", openNewList);
@@ -4186,6 +4310,7 @@ ${url}`;
   $.notifyTestBtn.addEventListener("click", sendTestNotification);
   $.shareAppBtn.addEventListener("click", shareApp);
   $.deleteAccountBtn.addEventListener("click", deleteOwnAccount);
+  $.signOutOthersBtn.addEventListener("click", signOutOtherDevices);
 
   // Sign-in page
   $.closeWelcomeBtn.addEventListener("click", closeWelcome);
@@ -4283,6 +4408,7 @@ ${url}`;
     AIChat.init({
       backendUrl: BACKEND_URL,
       getToken: () => (account ? account.token : null),
+      isOwner: () => isOwnerAccount(),
       getListNames: () => items.filter((i) => !i.bought).map((i) => i.name),
       isInList: (name) => !!findOpen(name),
       // Prefer this device's own categorizer (it knows the user's corrections); the model's guess fills gaps.
@@ -4339,9 +4465,14 @@ ${url}`;
     }
   }
 
-  window.addEventListener("pwa:offline-ready", () => {
+  // Not over the welcome screen (it lands on a first visit, right when people are deciding
+  // how to sign in): hold it until that screen is closed.
+  function showOfflineReady() {
+    if (isOpen($.welcomeOverlay)) { offlineReadyPending = true; return; }
+    offlineReadyPending = false;
     toast({ text: "האפליקציה שמורה במכשיר — עובדת גם בלי קליטה בסופר", icon: "📶", ms: 4000 });
-  });
+  }
+  window.addEventListener("pwa:offline-ready", showOfflineReady);
 
   /*
    * The account exists only in this device's storage (there are no passwords), so the

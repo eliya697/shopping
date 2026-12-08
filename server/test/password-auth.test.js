@@ -24,6 +24,7 @@ const events = [];
 const sockets = {
   accountMerged: async (m) => { events.push(["merged", m]); },
   accountDeleted: async (r) => { events.push(["deleted", r]); },
+  signedOutOtherDevices: async (userId, keepToken) => { events.push(["signedOutOthers", userId, keepToken]); },
 };
 // The fake Google check: the "credential" is the profile itself, as JSON.
 const verify = async (credential) => JSON.parse(credential);
@@ -120,19 +121,36 @@ const verify = async (credential) => JSON.parse(credential);
   assert.equal(reset.body.user.userId, dana.userId);
   assert.equal((await call("POST", "/password/reset", { email: "dana@example.com", code, password: "new password 2" })).body.code, "INVALID_CODE", "single use");
   assert.equal((await call("POST", "/login", { email: "dana@example.com", password: "correct horse" })).status, 401);
-  assert.equal((await call("POST", "/login", { email: "dana@example.com", password: "new password 1" })).status, 200);
+  // The reset signed out every other device of the account: only the resetting one is in.
+  assert.equal((await store.findUserByToken(reset.body.token)).userId, dana.userId);
+  assert.equal(await store.findUserByToken(reg.body.token), null, "the first device is signed out");
+  assert.equal(await store.findUserByToken(switched.body.token), null, "so is the one that signed in later");
+  assert(events.some(([kind, userId, keep]) => kind === "signedOutOthers" && userId === dana.userId && keep === reset.body.token));
+  const relogin = await call("POST", "/login", { email: "dana@example.com", password: "new password 1" });
+  assert.equal(relogin.status, 200);
 
-  // 9. Change password needs the current one.
-  assert.equal((await call("POST", "/password/change", { currentPassword: "nope nope", newPassword: "another one" }, reg.body.token)).status, 401);
-  assert.equal((await call("POST", "/password/change", { currentPassword: "new password 1", newPassword: "another one" }, reg.body.token)).status, 200);
+  // 9. Change password needs the current one, and signs out the account's other devices.
+  assert.equal((await call("POST", "/password/change", { currentPassword: "nope nope", newPassword: "another one" }, reset.body.token)).status, 401);
+  assert.equal((await call("POST", "/password/change", { currentPassword: "new password 1", newPassword: "another one" }, reset.body.token)).status, 200);
+  assert.equal((await store.findUserByToken(reset.body.token)).userId, dana.userId, "the device that changed it stays in");
+  assert.equal(await store.findUserByToken(relogin.body.token), null, "the other device is out");
   assert.equal((await call("POST", "/login", { email: "dana@example.com", password: "another one" })).status, 200);
+
+  // 9b. "Sign out other devices": same thing, without a password. It needs a valid token.
+  const phone = await call("POST", "/login", { email: "dana@example.com", password: "another one" });
+  assert.equal((await store.findUserByToken(phone.body.token)).userId, dana.userId);
+  assert.equal((await call("POST", "/sign-out-others", {}, "nope")).status, 401);
+  assert.equal((await call("POST", "/sign-out-others", {}, phone.body.token)).status, 200);
+  assert.equal((await store.findUserByToken(phone.body.token)).userId, dana.userId, "the phone stays in");
+  assert.equal(await store.findUserByToken(reset.body.token), null, "everything else is out");
+  const danaToken = phone.body.token;
 
   // 10. Google with the email of a password account: never taken over from another device...
   const conflict = await call("POST", "/google", { credential: google("g-dana", "dana@example.com") });
   assert.equal(conflict.status, 409);
   assert.equal(conflict.body.code, "EMAIL_HAS_PASSWORD");
   // ...but linked when the device is signed in to that very account.
-  const link = await call("POST", "/google", { credential: google("g-dana", "dana@example.com") }, reg.body.token);
+  const link = await call("POST", "/google", { credential: google("g-dana", "dana@example.com") }, danaToken);
   assert.equal(link.status, 200, JSON.stringify(link.body));
   assert.equal(link.body.user.userId, dana.userId);
   assert.equal(link.body.account.googleLinked, true);

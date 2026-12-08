@@ -323,6 +323,17 @@ async function issueDeviceToken(userId) {
   return token;
 }
 
+/*
+ * Signs out every other device of the account: `keepToken` (one of its tokens) becomes
+ * its only token. After a password change or reset, and "sign out other devices".
+ */
+async function keepOnlyToken(userId, keepToken) {
+  await writeBatch([
+    q("UPDATE users SET token_hash = ? WHERE user_id = ?", [hashToken(keepToken), userId]),
+    q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
+  ]);
+}
+
 /* ---------- Email + password sign-in ---------- */
 const normalizeLoginEmail = (email) => String(email || "").trim().toLowerCase();
 
@@ -837,6 +848,8 @@ module.exports = {
   setVerifiedEmail,
   linkGoogle,
   issueDeviceToken,
+  keepOnlyToken,
+  hashToken,
   findPasswordAccount,
   emailInUse,
   setPasswordLogin,

@@ -57,7 +57,10 @@
     interrupted: "החיבור נקטע באמצע התשובה. נסו שוב.",
     BAD_IMAGE: "לא הצלחנו לשלוח את התמונה. נסו תמונה אחרת.",
     default: "העוזר לא זמין כרגע. נסו שוב.",
+    unavailable: "העוזר החכם לא זמין כרגע. נסו שוב מאוחר יותר.",
   };
+  // Codes that mean the server's AI setup needs fixing; their texts are written for the owner.
+  const SETUP_ERRORS = new Set(["AI_DISABLED", "invalid_key", "forbidden", "model_not_found", "bad_request"]);
   const NOT_RETRYABLE = new Set(["AI_DISABLED", "RATE_LIMITED", "invalid_key", "forbidden"]);
 
   const el = (id) => document.getElementById(id);
@@ -540,12 +543,18 @@
     } catch (e) {
       if (myConversation !== conversation) return true;
       const code = (e && e.code) || "default";
-      const showDetail = ["invalid_key", "forbidden", "AI_QUOTA", "model_not_found", "bad_request"].includes(code);
+      // Server setup problems (a missing or blocked Gemini key…) are the owner's to fix:
+      // only the owner sees what's wrong and how to fix it; everyone else a plain "not available".
+      const owner = !!(opts.isOwner && opts.isOwner());
+      const setupProblem = SETUP_ERRORS.has(code);
+      const showDetail = owner && ["invalid_key", "forbidden", "AI_QUOTA", "model_not_found", "bad_request"].includes(code);
       if (live) Object.assign(live, { streaming: false, partial: true }); // keep what was written
       messages.push({
         role: "model",
         error: true,
-        text: (code === "AI_DISABLED" && e.message ? e.message : ERRORS[code]) || ERRORS.default,
+        text: setupProblem && !owner
+          ? ERRORS.unavailable
+          : (code === "AI_DISABLED" && e.message ? e.message : ERRORS[code]) || ERRORS.default,
         detail: showDetail && e.detail ? e.detail : null,
         retry: NOT_RETRYABLE.has(code) ? null : { text, image },
       });

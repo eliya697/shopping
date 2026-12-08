@@ -10,6 +10,7 @@
  *   POST   /api/auth/password/forgot { email }                -> { ok }  (emails a 6-digit code)
  *   POST   /api/auth/password/reset  { email, code, password } [Bearer] -> session answer
  *   POST   /api/auth/password/change { currentPassword, newPassword } Bearer -> { ok }
+ *   POST   /api/auth/sign-out-others                     Bearer -> { ok }
  *   GET    /api/auth/account                             Bearer -> { user, account }
  *   DELETE /api/auth/account   { confirm: true }         Bearer -> { ok }
  *
@@ -20,7 +21,9 @@
  * Device accounts used to be only a random token in the phone's storage, so losing that
  * storage lost the account for good. A Google account or an email + password linked to it
  * fixes that: signing in again on any device returns the same account and its lists.
- * Tokens don't expire, so nobody is ever signed out by the server on a timer.
+ * Tokens don't expire, so nobody is ever signed out by the server on a timer. A password
+ * change or reset, and "sign out other devices", leave the account with only the token of
+ * the device that did it: whoever had the old password, or a lost phone, is out.
  *
  * The [Bearer] token, when sent, is the device's current account:
  *   - a nameless guest account (no Google, no email) is merged into the account signed in
@@ -219,6 +222,11 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
     res.set("Retry-After", "3").status(503).json({ error: "server is starting, try again", code: "SERVER_UNAVAILABLE" });
   });
 
+  async function signOutOthers(userId, keepToken) {
+    await store.keepOnlyToken(userId, keepToken);
+    await sockets.signedOutOtherDevices(userId, keepToken);
+  }
+
   async function signedIn(req, res) {
     const user = await store.findUserByToken(bearer(req));
     if (!user) fail(res, 401, "INVALID_TOKEN", "invalid token");
@@ -357,6 +365,7 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
     loginEmailFails.reset(email);
 
     const { deviceToken, merged } = await enterAccount(sockets, bearer(req), found.user.userId);
+    await signOutOthers(found.user.userId, deviceToken);
     console.log(`[auth] password reset: account ${found.user.userId}`);
     res.json(await sessionAnswer(await store.findUserById(found.user.userId), deviceToken, { merged: !!merged }));
   });
@@ -374,6 +383,16 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
       return fail(res, 401, "INVALID_CREDENTIALS", "the current password is wrong");
     }
     await store.setPasswordHash(user.userId, await hashPassword(req.body.newPassword));
+    await signOutOthers(user.userId, bearer(req));
+    res.json({ ok: true });
+  });
+
+  /* A lost phone, or a device that isn't yours anymore: this one stays signed in, all others are out. */
+  router.post("/sign-out-others", async (req, res) => {
+    const user = await signedIn(req, res);
+    if (!user) return;
+    await signOutOthers(user.userId, bearer(req));
+    console.log(`[auth] account ${user.userId} signed out its other devices`);
     res.json({ ok: true });
   });
 

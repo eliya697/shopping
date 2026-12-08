@@ -118,6 +118,27 @@ app.post("/api/register", requireDb, async (req, res) => {
   res.status(201).json({ user, token, listId });
 });
 
+/*
+ * Invite preview: the list's name and who it belongs to, so the welcome screen can say
+ * "Dana invited you to Home". Anyone holding the link can join the list anyway, so this
+ * tells them nothing more. 8-character codes and 30 lookups per IP per 10 minutes keep
+ * guessing codes pointless.
+ */
+const invitePreviewLimit = slidingWindow({ limit: 30, windowMs: 10 * 60 * 1000 });
+
+app.get("/api/invite/:code", requireDb, async (req, res) => {
+  if (invitePreviewLimit.hit(req.ip)) return res.status(429).json({ error: "too many requests, try later" });
+  const listId = await store.findListIdByCode(req.params.code);
+  const list = listId && (await store.getList(listId));
+  if (!list) return res.status(404).json({ error: "invalid code", code: "INVALID_CODE" });
+  const owner = list.members.find((m) => m.userId === list.ownerId);
+  res.set("Cache-Control", "no-store").json({
+    listName: list.name,
+    ownerName: owner ? owner.username : "",
+    memberCount: list.members.length,
+  });
+});
+
 /* Used by the "connect another device" flow to validate a pasted code. */
 app.get("/api/me", requireDb, async (req, res) => {
   const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -173,6 +194,7 @@ server.listen(PORT, () => {
 store.init(); // connects + migrates in the background, retrying until the database answers
 aiRouter.checkGemini(); // logs whether the Gemini key works and which model will be used
 const keepAlive = startKeepAlive(); // on Render only: pings our own public URL so the free instance never idles
+const dailyCleanup = adminRouter.startDailyCleanup(sockets); // abandoned empty guest accounts, once a day
 
 /*
  * Render stops (or spins down) the instance with SIGTERM. Notifications still in their
@@ -185,6 +207,7 @@ async function shutdown() {
   shuttingDown = true;
   setTimeout(() => process.exit(0), 10000).unref();
   keepAlive.stop();
+  dailyCleanup.stop();
   io.close();
   const closed = new Promise((resolve) => server.close(resolve));
   await notifier.flushAll().catch(() => {});

@@ -1351,7 +1351,9 @@ label.row, .row-btn { cursor: pointer; }
 .auth-alt-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .auth-alt-title { font-size: 0.92rem; font-weight: 700; }
 .auth-alt-sub { font-size: 0.78rem; color: var(--text-dim); }
-.auth-skip { align-self: center; margin-top: 6px; }
+/* A real secondary button: "skip" is a choice people look for, not fine print. */
+.auth-skip { margin-top: 14px; background: transparent; color: var(--text); border: 1px solid var(--glass-border); font-weight: 700; }
+.auth-skip:active { background: var(--glass-hover); }
 .auth-tabs {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1757,9 +1759,12 @@ button, a, label.row, input, .item-main { touch-action: manipulation; }
   gap: 12px;
   padding: calc(18px + var(--safe-top)) 20px 6px;
 }
-.home-greet { flex: 1; min-width: 0; }
-.home-hello { margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text-dim); }
-.home-title { margin: 2px 0 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -0.4px; }
+/* The title never wraps or shrinks: the family badge next to it gives way instead
+ * (its text ellipsizes). The greeting carries a name of any length, so it doesn't
+ * count toward the column's width (contain) and just ellipsizes too. */
+.home-greet { flex: 1 1 auto; }
+.home-hello { margin: 0; font-size: 0.88rem; font-weight: 600; color: var(--text-dim); contain: inline-size; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-title { margin: 2px 0 0; font-size: 1.6rem; font-weight: 900; letter-spacing: -0.4px; white-space: nowrap; }
 .avatar-btn { width: 48px; height: 48px; font-size: 1.15rem; }
 .avatar-btn:active { transform: scale(0.94); }
 .home-body { padding-top: 10px; }
@@ -1880,9 +1885,9 @@ button, a, label.row, input, .item-main { touch-action: manipulation; }
 .shortcut span { font-size: 1.3rem; }
 .shortcut:active { transform: scale(0.96); background: var(--glass-hover); }
 
-/* ---------- Phone home: family badge + quick-actions FAB ----------
+/* ---------- Phone home: family badge + add-item FAB ----------
  * Below 700px the dashboard is just the active list. Sharing shrinks to a badge in
- * the header, and New list / Templates / Aisle order move behind a floating "+".
+ * the header, and a floating "+" adds an item (lists and templates live in the Lists tab).
  */
 .family-badge {
   flex: 0 1 auto;

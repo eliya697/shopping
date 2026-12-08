@@ -2,6 +2,7 @@
 
 const crypto = require("crypto");
 const store = require("./db");
+const { slidingWindow } = require("./rate-limit");
 
 const CATEGORIES = new Set([
   "produce", "bakery", "dairy", "meat", "frozen", "pantry",
@@ -14,6 +15,14 @@ const MAX_ITEMS_PER_LIST = 500;
 const MAX_LISTS_PER_USER = 50;
 const ERR_LIST_FULL = "list is full";
 const ERR_TOO_MANY_LISTS = "too many lists";
+
+/*
+ * Flood guard: events per account (all its devices together) in 10 seconds. Far above what
+ * the app sends (its outbox sends one change at a time and waits for the answer), so only a
+ * runaway script hits it. The answer is retryable: a real client's queued changes wait
+ * for the next try instead of being dropped.
+ */
+const eventLimit = slidingWindow({ limit: 600, windowMs: 10 * 1000 });
 
 /* Brute-force guard for invite codes: max failed attempts per user per window. */
 const JOIN_FAILS_MAX = 10;
@@ -87,6 +96,7 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
     }
     if (!user) return next(authError("INVALID_TOKEN"));
     socket.data.user = user;
+    socket.data.tokenHash = store.hashToken(socket.handshake.auth.token); // which device: see signedOutOtherDevices
     next();
   });
 
@@ -133,6 +143,7 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
     function on(event, handler) {
       socket.on(event, async (payload, ack) => {
         const reply = typeof ack === "function" ? ack : () => {};
+        if (eventLimit.hit(me.userId)) return reply({ ok: false, error: "rate limited", retryable: true });
         try {
           const result = await handler(payload || {});
           reply({ ok: true, ...(result || {}) });
@@ -457,6 +468,18 @@ module.exports = function attachSockets(io, notifier = NO_NOTIFIER) {
         if (list) list.members.forEach((m) => others.add(m.userId));
       }
       await pushLists(...others);
+    },
+
+    /*
+     * The account's other devices were signed out (password change or reset, "sign out
+     * other devices"): drop their sockets. On reconnect their token is refused with
+     * INVALID_TOKEN and the app asks them to sign in again.
+     */
+    async signedOutOtherDevices(userId, keepToken) {
+      const keep = store.hashToken(keepToken);
+      for (const s of await io.in(userRoom(userId)).fetchSockets()) {
+        if (s.data.tokenHash !== keep) s.disconnect(true);
+      }
     },
 
     /*
