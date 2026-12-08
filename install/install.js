@@ -29,7 +29,25 @@
     e.preventDefault(); // our button asks instead of Chrome's small bar
     deferredPrompt = e;
   });
-  window.addEventListener("appinstalled", showDone);
+  /*
+   * On Android "appinstalled" proves nothing: Chrome fires it the moment the dialog is
+   * accepted, before the app exists (Chrome builds it in the background, and that can fail).
+   * Where the page can ask Chrome directly (isInstalled), that answer decides; elsewhere
+   * (older browsers) the event is all there is.
+   */
+  window.addEventListener("appinstalled", function () {
+    if (!canAskChrome) showDone(false);
+  });
+
+  // Chrome's own answer (Android Chrome 84+, desktop 140+): manifest.json lists the app itself
+  // under related_applications, and this page is inside the app's scope.
+  var canAskChrome = typeof navigator.getInstalledRelatedApps === "function";
+  function isInstalled() {
+    if (!canAskChrome) return Promise.resolve(false);
+    return navigator.getInstalledRelatedApps().then(function (apps) {
+      return apps.some(function (a) { return a.platform === "webapp"; });
+    }, function () { return false; });
+  }
 
   // The service worker caches the app, so it opens instantly (and offline) right after installing.
   if ("serviceWorker" in navigator) {
@@ -103,18 +121,82 @@
 
   var $ = function (id) { return document.getElementById(id); };
 
-  function showHowTo(scroll) {
+  function showHowTo(scroll, intro) {
     var box = $("howto");
-    box.innerHTML = howToHtml();
+    box.innerHTML = (intro ? '<p class="note">' + intro + "</p>" : "") + howToHtml();
     box.classList.remove("hidden");
     if (scroll) box.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
-  function showDone() {
+  /* already: opened when the app was installed before (not just now). */
+  function showDone(already) {
     if (!$("doneBox")) return;
+    stopWaiting();
+    if (already) {
+      $("doneBox").querySelector("h2").textContent = "✓ האפליקציה כבר מותקנת";
+      $("doneBox").querySelector("p").textContent = "פתחו אותה ממסך הבית או מרשימת כל האפליקציות. אפשר לסגור את הדף הזה.";
+    }
     $("installArea").classList.add("hidden");
     $("openWeb").classList.add("hidden");
     $("doneBox").classList.remove("hidden");
+  }
+
+  /*
+   * Accepting Chrome's dialog only starts the install: Chrome builds the app in the
+   * background, usually in a few seconds, and that can fail. So the page says "installing"
+   * and asks Chrome every 2 seconds whether the app is really there; only a yes shows
+   * "installed". No yes after 45 s (a link opened inside WhatsApp, a failed build): the page
+   * offers to open itself in Chrome and try again. It keeps asking for 3 minutes, so a slow
+   * build still ends on "installed".
+   */
+  var POLL_MS = 2000;
+  var STALLED_AFTER_MS = 45000;
+  var GIVE_UP_MS = 180000;
+  var pollTimer = null;
+  var INSTALL_LABEL = "התקנת האפליקציה";
+
+  function setButton(text, busy) {
+    var btn = $("installBtn");
+    btn.textContent = text;
+    btn.disabled = !!busy;
+  }
+
+  function stopWaiting() {
+    clearInterval(pollTimer);
+    pollTimer = null;
+  }
+
+  function waitForInstall() {
+    setButton("מתקינים… זה לוקח כמה שניות", true);
+    $("howto").classList.add("hidden");
+    var started = Date.now();
+    var stalled = false;
+    stopWaiting();
+    pollTimer = setInterval(function () {
+      isInstalled().then(function (yes) {
+        if (!pollTimer) return;
+        if (yes) return showDone(false);
+        var waited = Date.now() - started;
+        if (!stalled && waited >= STALLED_AFTER_MS) {
+          stalled = true;
+          setButton(INSTALL_LABEL, false);
+          showStalled();
+        }
+        if (waited >= GIVE_UP_MS) stopWaiting();
+      });
+    }, POLL_MS);
+  }
+
+  function showStalled() {
+    var box = $("howto");
+    box.innerHTML = block("ההתקנה לא הושלמה", null,
+      android
+        ? "לפעמים זה קורה כשהקישור נפתח בתוך וואטסאפ. פתחו את הדף ישר ב-Chrome ולחצו שוב על התקנה:"
+        : "נסו שוב, או התקינו מהתפריט של הדפדפן.",
+      (android ? '<a class="btn primary" href="' + chromeIntent() + '">פתיחה ב-Chrome</a>' : "")
+        + '<p class="note">אפשר גם מהתפריט: ' + key("⋮") + " ← <b>התקנת האפליקציה</b></p>");
+    box.classList.remove("hidden");
+    box.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
   function install() {
@@ -124,7 +206,9 @@
       try {
         ev.prompt();
         ev.userChoice.then(function (choice) {
-          if (choice && choice.outcome === "accepted") showDone();
+          if (!choice || choice.outcome !== "accepted") return;
+          if (canAskChrome) waitForInstall();
+          else showDone(false);
         }, function () {});
         return;
       } catch (e) { /* fall through to the menu steps */ }
@@ -134,6 +218,8 @@
 
   document.addEventListener("DOMContentLoaded", function () {
     $("installBtn").addEventListener("click", install);
+    // Installed already (e.g. the link opened in Chrome rather than in the app): say so.
+    isInstalled().then(function (yes) { if (yes) showDone(true); });
     // No install dialog exists on iPhone or inside other apps' browsers: show the steps right away.
     if (ios || inAppBrowser) {
       $("installBtn").classList.add("hidden");

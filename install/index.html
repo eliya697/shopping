@@ -8,7 +8,8 @@
   Chrome (Android and desktop) and Samsung Internet: the button opens the browser's own
   install dialog. Browsers only allow that after a tap, and Chrome offers it only once the
   visitor has tapped the page and spent ~30s on the site, so until then the button shows
-  the two menu taps instead (they always work). iPhone: the "Add to Home Screen" steps.
+  the two menu taps instead (they always work). After the dialog the page asks Chrome
+  whether the app really got installed before it says so (install.js). iPhone: the "Add to Home Screen" steps.
   Opened from inside the installed app (Android opens in-scope links there): straight
   to the app. The meta tags give WhatsApp/SMS a proper link preview.
 -->
@@ -36,6 +37,7 @@
   .btn { display: block; width: 100%; padding: 16px; border: 0; border-radius: 18px; font: inherit; font-weight: 800; font-size: 1.05rem; text-decoration: none; cursor: pointer; margin-bottom: 10px; }
   .primary { background: #00e676; color: #04210f; box-shadow: 0 0 24px rgba(0, 230, 118, 0.45); }
   .primary:active { transform: scale(0.98); }
+  .btn:disabled { opacity: 0.75; cursor: default; transform: none; }
   .secondary { background: rgba(255, 255, 255, 0.08); color: #e8eef7; border: 1px solid rgba(255, 255, 255, 0.14); }
   .ghost { color: #00e676; font-weight: 600; font-size: 0.95rem; background: none; }
   .fine { color: #64748b; font-size: 0.82rem; margin: 0 0 14px; }
@@ -73,7 +75,7 @@
 
     <section class="done hidden" id="doneBox" aria-live="polite">
       <h2>✓ האפליקציה מותקנת</h2>
-      <p>תמצאו אותה במסך הבית בשם <b>רשימת קניות</b>. אפשר לסגור את הדף הזה.</p>
+      <p>תמצאו אותה במסך הבית בשם <b>רשימת קניות</b> (בחלק מהטלפונים: ברשימת כל האפליקציות). אפשר לסגור את הדף הזה.</p>
     </section>
 
     <a class="btn ghost" id="openWeb" href="../">להמשיך בדפדפן בלי להתקין</a>

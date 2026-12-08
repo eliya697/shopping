@@ -41,5 +41,8 @@
       "purpose": "any"
     }
   ],
-  "id": "./index.html"
+  "id": "./index.html",
+  "related_applications": [
+    { "platform": "webapp", "url": "manifest.json" }
+  ]
 }
