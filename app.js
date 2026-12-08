@@ -1942,29 +1942,8 @@
     return memberCount > 1 ? `משותפת עם ${memberCount - 1}` : "רק את/ה";
   }
 
-  /*
-   * Everyone else sees the pill only once changes have waited a while (no signal in the
-   * store, the server down): "3 pending" says their edits are safe on the phone, not lost.
-   */
-  const STUCK_PENDING_MS = 30000;
-  let pendingSince = 0;
-  let pendingTimer = null;
-  function trackPending() {
-    if (!pendingCount) {
-      pendingSince = 0;
-      clearTimeout(pendingTimer);
-      return;
-    }
-    if (pendingSince) return;
-    pendingSince = Date.now();
-    clearTimeout(pendingTimer);
-    pendingTimer = setTimeout(renderConnPill, STUCK_PENDING_MS + 50);
-  }
-  const pendingStuck = () => pendingCount > 0 && pendingSince > 0 && Date.now() - pendingSince >= STUCK_PENDING_MS;
-
   function renderConnPill() {
-    trackPending();
-    const show = showsConnection() || pendingStuck();
+    const show = showsConnection();
     [$.connPill, $.homeConnPill].forEach((pill) => pill.classList.toggle("hidden", !show));
     let text;
     const waiting = pendingCount === 1 ? "1 ממתין" : `${pendingCount} ממתינים`;
@@ -1976,7 +1955,7 @@
       text = pendingCount ? `מסתנכרן · ${waiting}` : "מסתנכרן…";
     }
     const syncing = syncStatus === "connecting" || syncStatus === "waking" || (syncStatus === "online" && pendingCount > 0);
-    $.syncBar.classList.toggle("hidden", !showsConnection() || !syncing);
+    $.syncBar.classList.toggle("hidden", !show || !syncing);
     [$.connPill, $.homeConnPill].forEach((pill) => {
       pill.querySelector(".conn-text").textContent = text;
       pill.querySelector(".sync-dot").className = "sync-dot " + syncStatus;
@@ -1998,8 +1977,7 @@
   /*
    * Connection details (the status dot, the sync bar under the header, "the server is
    * waking up") are a developer's tool: only the app owner sees them. Everyone else
-   * just uses the app; their changes are kept on the device and sync on their own
-   * (the pill shows up for them only when changes are stuck: see pendingStuck).
+   * just uses the app; their changes are kept on the device and sync on their own.
    */
   const showsConnection = () => isOwnerAccount();
 
