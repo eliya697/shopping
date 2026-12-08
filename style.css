@@ -957,6 +957,25 @@ input::placeholder, textarea::placeholder { color: var(--text-dim); opacity: 0.8
 .acc-tag { font-size: 0.7rem; font-weight: 800; color: var(--accent-text); background: var(--accent-soft); border-radius: 999px; padding: 3px 9px; }
 .acc-remove { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; color: var(--danger); display: flex; align-items: center; justify-content: center; }
 .acc-remove:active { background: var(--danger-soft); }
+/* A list row with 🗑️ beside it (lists tab and the "my lists" sheet). */
+.acc-row-wrap { display: flex; align-items: center; gap: 4px; }
+.acc-row-wrap > .acc-row { flex: 1; min-width: 0; }
+.row-wrap { display: flex; align-items: center; }
+.row-wrap > .row { flex: 1; min-width: 0; }
+.row-wrap + .row-wrap { border-top: 1px solid var(--glass-border); }
+.list-remove {
+  flex: 0 0 auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1rem;
+  opacity: 0.6;
+}
+.row-wrap > .list-remove { margin-inline-end: 6px; }
+.list-remove:active { background: var(--danger-soft); opacity: 1; }
 .acc-make-owner { flex: 0 0 auto; width: 40px; height: 40px; border-radius: 50%; font-size: 1.05rem; display: flex; align-items: center; justify-content: center; opacity: 0.75; }
 .acc-make-owner:active { background: var(--accent-soft); opacity: 1; }
 .claim-card { margin-bottom: 10px; border-color: rgba(0, 230, 118, 0.35); }
@@ -2175,6 +2194,7 @@ img, svg { -webkit-user-drag: none; user-drag: none; }
   .row-btn:hover, label.row:hover, .acc-row:hover, .shortcut:hover, .list-switcher:hover,
   .chip:hover, .quick-chip:hover, .suggestion-chip:hover, .cat-option:hover { background-color: var(--glass-hover); }
   .nav-btn:hover:not(.active) { color: var(--text); }
+  .list-remove:hover { background: var(--danger-soft); opacity: 1; }
   .item-main { cursor: pointer; }
   .item-row:hover .item-content { background: var(--glass-hover); }
 

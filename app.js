@@ -2573,9 +2573,10 @@
   }
 
   /* One row per list; a tap makes it active and opens the shopping view. */
-  function fillListRows(container) {
+  function fillListRows(container, { removable = false } = {}) {
     const remaining = items.filter((i) => !i.bought).length;
     container.innerHTML = "";
+    const withRemove = removable && lists.length > 1;
     lists.forEach((l) => {
       const isActive = l.listId === activeListId;
       const left = isActive ? remaining : l.remaining || 0;
@@ -2601,14 +2602,64 @@
         switchList(l.listId);
         openShop();
       });
-      container.appendChild(row);
+      if (!withRemove) {
+        container.appendChild(row);
+        return;
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "row-wrap";
+      wrap.append(row, removeListButton(l));
+      container.appendChild(wrap);
+    });
+  }
+
+  /* 🗑️ beside a list: delete it if it's yours, leave it if it's someone else's. */
+  function removeListButton(l) {
+    const mine = l.ownerId === account.userId;
+    const btn = document.createElement("button");
+    btn.className = "list-remove";
+    btn.textContent = "🗑️";
+    btn.setAttribute("aria-label", `${mine ? "מחיקת" : "עזיבת"} הרשימה ${listDisplayName(l)}`);
+    btn.addEventListener("click", () => removeList(l.listId));
+    return btn;
+  }
+
+  function removeList(listId) {
+    const meta = lists.find((l) => l.listId === listId);
+    if (!meta) return;
+    if (lists.length <= 1) {
+      showToast("זו הרשימה היחידה שלך. אפשר לאפס אותה מתפריט ⋮ ברשימה.", 3500);
+      return;
+    }
+    const info = listId === activeListId ? listInfo : null;
+    const name = info ? activeListName() : listDisplayName(meta);
+    const mine = ((info && info.ownerId) || meta.ownerId) === account.userId;
+    const memberCount = info ? info.members.length : meta.memberCount || 1;
+    const message = mine
+      ? `למחוק את הרשימה "${name}" לצמיתות?${memberCount > 1 ? " היא תימחק גם אצל כל המשתתפים." : ""}`
+      : `לעזוב את הרשימה "${name}"? היא תמשיך אצל ${meta.ownerName || "הבעלים"}, אבל לא תופיע אצלך יותר.`;
+    showConfirm(message, async () => {
+      const res = mine
+        ? await sync.request("list:delete", { listId })
+        : await sync.request("list:remove_member", { listId, userId: account.userId });
+      if (!res.ok) {
+        if (/only list/.test(res.error || "")) showToast("זו הרשימה היחידה שלך — צרו רשימה אחרת קודם");
+        else needsConnection(res);
+        return;
+      }
+      if (isOpen($.accountOverlay)) closeSheet($.accountOverlay);
+      forgetList(listId);
+      // The server's "list:removed" may have switched away already.
+      if (listId === activeListId) switchList(ownListId());
+      else renderAccountUI();
+      showToast(mine ? "הרשימה נמחקה" : "עזבת את הרשימה");
     });
   }
 
   /* ---------- Lists & management tab ---------- */
   function renderManage() {
     if (account && lists.length) {
-      fillListRows($.manageLists);
+      fillListRows($.manageLists, { removable: true });
     } else {
       // Guest (or no lists synced yet): the one local list.
       const remaining = items.filter((i) => !i.bought).length;
@@ -2686,7 +2737,14 @@
         closeSheet($.listsOverlay);
         if (activeTab === "home") openShop();
       });
-      $.listsList.appendChild(btn);
+      if (lists.length <= 1) {
+        $.listsList.appendChild(btn);
+        return;
+      }
+      const wrap = document.createElement("div");
+      wrap.className = "acc-row-wrap";
+      wrap.append(btn, removeListButton(l));
+      $.listsList.appendChild(wrap);
     });
   }
 
@@ -2998,20 +3056,7 @@ ${url}`;
   }
 
   function deleteList() {
-    if (lists.length <= 1) {
-      showToast("זו הרשימה היחידה שלך. אפשר לאפס אותה מתפריט ⋮ ברשימה.", 3500);
-      return;
-    }
-    const others = isSharedList() ? " היא תימחק גם אצל כל המשתתפים." : "";
-    showConfirm(`למחוק את הרשימה "${activeListName()}" לצמיתות?${others}`, async () => {
-      const listId = activeListId;
-      const res = await sync.request("list:delete", { listId });
-      if (!res.ok) return needsConnection(res);
-      closeSheet($.accountOverlay);
-      forgetList(listId);
-      switchList(ownListId());
-      showToast("הרשימה נמחקה");
-    });
+    removeList(activeListId);
   }
 
   async function saveUsername() {
@@ -3265,10 +3310,12 @@ ${url}`;
 
     client.on("list:removed", ({ listId, reason }) => {
       const wasActive = listId === activeListId;
-      const name = listDisplayName(lists.find((l) => l.listId === listId));
+      const meta = lists.find((l) => l.listId === listId);
+      const name = listDisplayName(meta);
+      const mine = !!(meta && account && meta.ownerId === account.userId); // deleted on another of my devices
       forgetList(listId);
       if (wasActive) switchList(ownListId());
-      if (reason === "deleted") showToast(`הרשימה "${name}" נמחקה ע״י הבעלים`, 3500);
+      if (reason === "deleted") showToast(mine ? `הרשימה "${name}" נמחקה` : `הרשימה "${name}" נמחקה ע״י הבעלים`, 3500);
       else if (reason === "removed") showToast(`הוסרת מהרשימה "${name}"`, 3500);
       renderAccountUI();
     });
