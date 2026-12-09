@@ -8,7 +8,8 @@
   On Android it offers to open the invite in the installed app (an intent:// link to
   shoppinglist://join?code=…, which falls back to the web app when the app isn't
   installed), so the invite joins the account the app is signed in to, not a new one
-  in the browser. Elsewhere it forwards straight to the web app as ../?join=ABCD2345.
+  in the browser. Elsewhere, and inside the installed app (Google Play / PWA), it forwards
+  straight to the web app as ../?join=ABCD2345.
   The meta tags give WhatsApp/SMS a proper link preview.
 -->
 <title>הוזמנת לרשימת קניות משותפת</title>
@@ -35,7 +36,11 @@
     var code = (params.get("code") || params.get("join") || "").replace(/[^A-Za-z0-9-]/g, "");
     var web = new URL("../" + (code ? "?join=" + encodeURIComponent(code) : ""), location.href).href;
     var android = /Android/i.test(navigator.userAgent);
-    if (!android || !code) {
+    // Already inside the installed app (the Google Play app opens these links itself, and so
+    // can the installed PWA): no point offering to open the app, just go on to the list.
+    var inApp = (window.matchMedia && matchMedia("(display-mode: standalone)").matches)
+      || document.referrer.indexOf("android-app://") === 0;
+    if (!android || !code || inApp) {
       location.replace(web);
       return;
     }

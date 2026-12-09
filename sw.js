@@ -123,8 +123,9 @@ self.addEventListener("fetch", (event) => {
   // Never touch cross-origin traffic (the Socket.io / API backend).
   if (url.origin !== self.location.origin) return;
 
-  // The admin dashboard and the privacy page are network-only: never cached, never swapped for the app shell.
-  if (/\/(admin(\.html|\.js)?|privacy\.html)$/.test(url.pathname)) return;
+  // The admin dashboard, the privacy page and the account-deletion page (linked from Google
+  // Play) are network-only: never cached, never swapped for the app shell.
+  if (/\/(admin(\.html|\.js)?|privacy\.html|delete-account\.html)$/.test(url.pathname)) return;
 
   // Invite deep links (…/join/?code=X): hand the code to the app. Serving the shell at
   // /join/ itself would break its relative script and style paths. On Android the page

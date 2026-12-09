@@ -77,7 +77,8 @@ jobs:
             --exclude 'server' --exclude 'tests' --exclude 'node_modules' --exclude '_site' \
             --exclude 'README.md' --exclude 'render.yaml' \
             --exclude 'android' --exclude 'www' --exclude 'scripts' \
-            --exclude 'package.json' --exclude 'package-lock.json' --exclude 'capacitor.config.json'
+            --exclude 'package.json' --exclude 'package-lock.json' --exclude 'capacitor.config.json' \
+            --exclude 'twa'
           VERSION="${GITHUB_SHA::8}-${GITHUB_RUN_NUMBER}"
           sed -i "s/__BUILD_VERSION__/${VERSION}/" _site/sw.js
           grep -q "${VERSION}" _site/sw.js

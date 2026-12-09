@@ -9,3 +9,12 @@ www/
 # Local-only: promo video work, and the Android Firebase config (kept out of the public repo)
 promo/
 android/app/google-services.json
+
+# Play app (TWA): build outputs and machine paths. The signing key is kept outside the repo.
+twa/.gradle/
+twa/build/
+twa/app/build/
+twa/local.properties
+twa/release/
+*.jks
+*.keystore
