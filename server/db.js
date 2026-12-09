@@ -104,6 +104,22 @@ const SCHEMA = [
     expires_at  INTEGER NOT NULL,
     attempts    INTEGER NOT NULL DEFAULT 0
   )`,
+  /*
+   * "Report this answer" in AI Chef (Google Play's AI-generated content policy): the
+   * question and answer as the person saw them, for the owner to review in admin.html.
+   * Deleted with the account, when the owner marks one handled, and after 180 days.
+   */
+  `CREATE TABLE IF NOT EXISTS ai_reports (
+    report_id   TEXT PRIMARY KEY,
+    user_id     TEXT NOT NULL,
+    reason      TEXT NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    question    TEXT NOT NULL DEFAULT '',
+    answer      TEXT NOT NULL,
+    created_at  INTEGER NOT NULL
+  )`,
+  "CREATE INDEX IF NOT EXISTS idx_ai_reports_created ON ai_reports(created_at)",
+  "CREATE INDEX IF NOT EXISTS idx_ai_reports_user ON ai_reports(user_id)",
 ];
 
 async function columnsOf(table) {
@@ -430,6 +446,7 @@ async function mergeAccounts(fromId, intoId) {
     q("DELETE FROM list_members WHERE user_id = ?", [fromId]),
     q("UPDATE items SET added_by = ? WHERE added_by = ?", [intoId, fromId]),
     q("UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?", [intoId, fromId]),
+    q("UPDATE ai_reports SET user_id = ? WHERE user_id = ?", [intoId, fromId]),
     q("UPDATE users SET last_seen_at = ? WHERE user_id = ?", [now, intoId]),
     q("DELETE FROM users WHERE user_id = ?", [fromId]),
     // A Google account linked only to `from` now signs in as `into` (deleted row first: google_sub is unique).
@@ -731,6 +748,7 @@ async function adminDeleteUser(userId) {
     q("DELETE FROM list_members WHERE user_id = ?", [userId]),
     q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
     q("DELETE FROM push_subscriptions WHERE user_id = ?", [userId]),
+    q("DELETE FROM ai_reports WHERE user_id = ?", [userId]),
     q("DELETE FROM users WHERE user_id = ?", [userId]),
   ]);
   return { user, deletedLists: affected, leftLists: memberOf };
@@ -761,6 +779,7 @@ async function deleteAccount(userId) {
     q("DELETE FROM list_members WHERE user_id = ?", [userId]),
     q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
     q("DELETE FROM push_subscriptions WHERE user_id = ?", [userId]),
+    q("DELETE FROM ai_reports WHERE user_id = ?", [userId]),
     ...(login && login.login_email ? [q("DELETE FROM password_resets WHERE email = ?", [login.login_email])] : []),
     q("DELETE FROM users WHERE user_id = ?", [userId]),
   ]);
@@ -805,14 +824,46 @@ async function findAbandonedAccounts(olderThanMs, limit = 500) {
   return rows.map((r) => r.user_id);
 }
 
+/* ---------- AI Chef answer reports ---------- */
+async function saveAiReport({ userId, reason, note, question, answer }) {
+  const reportId = crypto.randomUUID();
+  await run(
+    "INSERT INTO ai_reports (report_id, user_id, reason, note, question, answer, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+    [reportId, userId, reason, note || "", question || "", answer, Date.now()],
+  );
+  return reportId;
+}
+
+/* Newest first, with the reporter's current name (null once the account is gone). */
+async function listAiReports(limit = 200) {
+  const rows = await all(`
+    SELECT r.report_id, r.user_id, r.reason, r.note, r.question, r.answer, r.created_at, u.username
+      FROM ai_reports r LEFT JOIN users u ON u.user_id = r.user_id
+     ORDER BY r.created_at DESC, r.rowid DESC LIMIT ?`, [limit]);
+  return rows.map((r) => ({
+    reportId: r.report_id,
+    userId: r.user_id,
+    username: r.username || null,
+    reason: r.reason,
+    note: r.note,
+    question: r.question,
+    answer: r.answer,
+    createdAt: r.created_at,
+  }));
+}
+
+const deleteAiReport = async (reportId) => (await run("DELETE FROM ai_reports WHERE report_id = ?", [reportId])) > 0;
+const purgeOldAiReports = (olderThanMs) => run("DELETE FROM ai_reports WHERE created_at < ?", [Date.now() - olderThanMs]);
+
 /* Full JSON dump (includes token hashes so it can be restored; treat as sensitive). */
 async function exportAll() {
-  const [users, tokens, lists, members, items] = await readBatch([
+  const [users, tokens, lists, members, items, aiReports] = await readBatch([
     "SELECT * FROM users",
     "SELECT * FROM user_tokens",
     "SELECT * FROM lists",
     "SELECT * FROM list_members",
     "SELECT * FROM items",
+    "SELECT * FROM ai_reports",
   ]);
   const plain = (res) => res.rows.map((r) => Object.fromEntries(res.columns.map((c) => [c, r[c]])));
   return {
@@ -825,6 +876,7 @@ async function exportAll() {
       lists: plain(lists),
       list_members: plain(members),
       items: plain(items),
+      ai_reports: plain(aiReports),
     },
   };
 }
@@ -899,5 +951,9 @@ module.exports = {
   adminDeleteList,
   purgeCompleted,
   findAbandonedAccounts,
+  saveAiReport,
+  listAiReports,
+  deleteAiReport,
+  purgeOldAiReports,
   exportAll,
 };

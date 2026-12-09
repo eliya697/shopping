@@ -285,6 +285,18 @@ function adminRouter(sockets, requireAdmin) {
     res.json({ ok: true, deleted, more });
   }));
 
+  /* AI Chef answers people reported from the app (newest first). */
+  router.get("/ai-reports", handle(async (_req, res) => {
+    res.json({ reports: await store.listAiReports() });
+  }));
+
+  /* "Handled": the report is deleted. */
+  router.delete("/ai-reports/:id", handle(async (req, res) => {
+    if (!ID_RE.test(req.params.id)) return res.status(400).json({ error: "invalid report id" });
+    if (!(await store.deleteAiReport(req.params.id))) return res.status(404).json({ error: "report not found" });
+    res.json({ ok: true });
+  }));
+
   router.get("/export", handle(async (_req, res) => {
     const dump = await store.exportAll();
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -311,9 +323,11 @@ async function removeAbandonedAccounts(sockets) {
 /*
  * The same account cleanup once a day on its own (first a few minutes after start), so
  * the database doesn't depend on someone pressing the button. Only accounts that hold
- * nothing are removed; checked items are never purged automatically.
+ * nothing are removed; checked items are never purged automatically. AI answer reports
+ * older than 180 days are deleted too (the privacy policy promises it).
  */
 const DAILY_MS = 24 * 60 * 60 * 1000;
+const AI_REPORT_MAX_AGE_MS = 180 * DAILY_MS;
 function startDailyCleanup(sockets, { firstDelayMs = 5 * 60 * 1000 } = {}) {
   const run = async () => {
     if (!store.isReady()) return;
@@ -322,6 +336,12 @@ function startDailyCleanup(sockets, { firstDelayMs = 5 * 60 * 1000 } = {}) {
       if (deleted) console.log(`[cleanup] removed ${deleted} abandoned accounts`);
     } catch (err) {
       console.error("[cleanup] abandoned accounts failed:", err.message);
+    }
+    try {
+      const removed = await store.purgeOldAiReports(AI_REPORT_MAX_AGE_MS);
+      if (removed) console.log(`[cleanup] removed ${removed} AI reports older than 180 days`);
+    } catch (err) {
+      console.error("[cleanup] old AI reports failed:", err.message);
     }
   };
   const first = setTimeout(run, firstDelayMs);

@@ -26,6 +26,7 @@
  */
 const express = require("express");
 const store = require("./db");
+const { slidingWindow } = require("./rate-limit");
 
 // GEMINI_API_BASE exists only so tests can point this at a fake server.
 const GEMINI_API = process.env.GEMINI_API_BASE || "https://generativelanguage.googleapis.com/v1beta";
@@ -919,6 +920,44 @@ const FAILURE_MESSAGES = {
   default: "העוזר לא זמין כרגע. נסו שוב.",
 };
 
+/*
+ * "Report this answer": Google Play requires apps with AI-generated content to let people
+ * flag offensive answers from inside the app. Works whether or not Gemini is configured
+ * (the answer was already on screen). The app sends the text it showed; the owner reviews
+ * reports in admin.html.
+ */
+const REPORT_REASONS = new Set(["offensive", "wrong", "unsafe", "other"]);
+const REPORT_LIMITS = { question: 2000, answer: 6000, note: 500 };
+const reportLimit = slidingWindow({ limit: 20, windowMs: 60 * 60 * 1000 });
+
+async function reportAnswer(req, res) {
+  if (!store.isReady()) {
+    return res.set("Retry-After", "3").status(503).json({ error: "server is starting, try again", code: "SERVER_UNAVAILABLE" });
+  }
+  const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  const user = token ? await store.findUserByToken(token) : null;
+  if (!user) return res.status(401).json({ error: "sign in to report", code: "INVALID_TOKEN" });
+
+  const body = req.body || {};
+  const reason = typeof body.reason === "string" ? body.reason : "";
+  if (!REPORT_REASONS.has(reason)) return res.status(400).json({ error: "unknown reason", code: "BAD_REASON" });
+  const answer = clip(body.answer, REPORT_LIMITS.answer);
+  if (!answer) return res.status(400).json({ error: "answer is required", code: "ANSWER_REQUIRED" });
+  if (reportLimit.hit(user.userId)) {
+    return res.set("Retry-After", "3600").status(429).json({ error: "too many reports, try later", code: "RATE_LIMITED" });
+  }
+
+  const reportId = await store.saveAiReport({
+    userId: user.userId,
+    reason,
+    note: clip(body.note, REPORT_LIMITS.note),
+    question: clip(body.question, REPORT_LIMITS.question),
+    answer,
+  });
+  console.log(`[ai] answer reported (${reason}) by ${user.userId}: ${reportId}`);
+  res.status(201).json({ ok: true });
+}
+
 function aiRouter() {
   const router = express.Router();
   const smallJson = express.json({ limit: "64kb" });
@@ -943,6 +982,13 @@ function aiRouter() {
       lastError: health.lastError,
       cachedPrompts: [...promptCache.values()].filter((e) => e.expires > Date.now()).length,
       checkedAt: health.checkedAt,
+    });
+  });
+
+  router.post("/report", smallJson, (req, res) => {
+    reportAnswer(req, res).catch((err) => {
+      console.error("[ai] saving a report failed:", err.message);
+      if (!res.headersSent) res.status(500).json({ error: "could not save the report", retryable: true });
     });
   });
 

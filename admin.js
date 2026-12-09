@@ -15,6 +15,7 @@
   let refreshTimer = null;
   let users = [];
   let lists = [];
+  let reports = [];
 
   /* ---------- Session ---------- */
   function readSession() {
@@ -388,6 +389,68 @@
     }
   }
 
+  /* ---------- AI Chef answer reports ---------- */
+  const REPORT_REASONS = { offensive: "פוגעני", wrong: "מידע שגוי", unsafe: "מסוכן", other: "אחר" };
+
+  async function loadReports() {
+    try {
+      reports = (await api("/ai-reports")).reports;
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      // The site updated before the server did (Render deploys a few minutes later).
+      $("reportsCount").textContent = "";
+      $("reportsBody").replaceChildren(el("tr", {}, el("td", { colSpan: 7, className: "empty" }, "השרת עוד לא עודכן לגרסה עם דיווחים")));
+      return;
+    }
+    renderReports();
+  }
+
+  /* Long texts start folded: the first `max` characters, a tap shows the rest. */
+  function foldedText(text, max = 90) {
+    if (!text) return el("span", { className: "dim" }, "—");
+    if (text.length <= max) return el("div", {}, text);
+    return el("details", {}, el("summary", {}, text.slice(0, max) + "…"), el("div", {}, text));
+  }
+
+  function renderReports() {
+    $("reportsCount").textContent = `(${numberFmt.format(reports.length)})`;
+    const body = $("reportsBody");
+    body.replaceChildren();
+    if (!reports.length) {
+      body.append(el("tr", {}, el("td", { colSpan: 7, className: "empty" }, "אין דיווחים פתוחים")));
+      return;
+    }
+    for (const r of reports) {
+      const done = el("button", { className: "ghost small", title: "מוחק את הדיווח", onclick: () => resolveReport(r, done) }, "✓ טופל");
+      body.append(el("tr", {},
+        el("td", { title: dateFmt.format(r.createdAt) }, formatRelative(r.createdAt)),
+        el("td", {}, r.username || el("span", { className: "dim" }, "—")),
+        el("td", {}, el("span", { className: r.reason === "other" ? "pill warn" : "pill bad" }, REPORT_REASONS[r.reason] || r.reason)),
+        el("td", { className: "text" }, foldedText(r.question)),
+        el("td", { className: "text" }, foldedText(r.answer, 140)),
+        el("td", { className: "text" }, foldedText(r.note)),
+        el("td", { className: "actions" }, done)));
+    }
+  }
+
+  async function resolveReport(r, button) {
+    if (!confirm("לסמן את הדיווח כטופל? הוא יימחק.")) return;
+    setBusy(button, true, "…");
+    try {
+      await api("/ai-reports/" + encodeURIComponent(r.reportId), { method: "DELETE" });
+      toast("הדיווח סומן כטופל");
+    } catch (err) {
+      if (err.status !== 404) {
+        if (err.status !== 401) toast("הפעולה נכשלה: " + err.message, 5000);
+        setBusy(button, false, "✓ טופל");
+        return;
+      }
+      // 404: already handled (another tab): just drop it from the table.
+    }
+    reports = reports.filter((x) => x !== r);
+    renderReports();
+  }
+
   /* ---------- Tools ---------- */
   async function cleanup() {
     if (!confirm("למחוק לצמיתות את כל הפריטים שסומנו כנקנו לפני יותר מ-14 יום?")) return;
@@ -445,7 +508,7 @@
 
   /* ---------- Refresh loop ---------- */
   async function refreshAll() {
-    const results = await Promise.allSettled([loadHealth(), loadUsers(), loadLists()]);
+    const results = await Promise.allSettled([loadHealth(), loadReports(), loadUsers(), loadLists()]);
     const failed = results.find((r) => r.status === "rejected");
     if (failed && failed.reason.status !== 401) {
       $("updatedAt").textContent = "שגיאה: " + failed.reason.message;

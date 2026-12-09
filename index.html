@@ -622,6 +622,26 @@
     </div>
   </div>
 
+  <!-- AI Chef: report an answer (Google Play requires in-app reporting of AI-generated content) -->
+  <div class="modal-overlay centered hidden" id="aiReportOverlay">
+    <form class="confirm-sheet report-sheet" id="aiReportForm" role="dialog" aria-modal="true" aria-labelledby="aiReportTitle" novalidate>
+      <h2 class="report-title" id="aiReportTitle">🚩 דיווח על התשובה</h2>
+      <fieldset class="report-reasons">
+        <legend>מה לא בסדר בתשובה?</legend>
+        <label class="report-reason"><input type="radio" name="aiReportReason" value="offensive"><span>פוגעני או לא הולם</span></label>
+        <label class="report-reason"><input type="radio" name="aiReportReason" value="wrong"><span>מידע שגוי</span></label>
+        <label class="report-reason"><input type="radio" name="aiReportReason" value="unsafe"><span>מסוכן, למשל לבריאות או לאלרגיות</span></label>
+        <label class="report-reason"><input type="radio" name="aiReportReason" value="other"><span>משהו אחר</span></label>
+      </fieldset>
+      <textarea class="text-field report-note-input" id="aiReportNote" maxlength="500" rows="2" placeholder="פרטים נוספים (לא חובה)" aria-label="פרטים נוספים"></textarea>
+      <p class="report-fineprint">הדיווח שולח למפתח האפליקציה את השאלה ואת התשובה, כדי לבדוק ולשפר את העוזר.</p>
+      <div class="confirm-actions">
+        <button type="button" class="confirm-cancel" id="aiReportCancelBtn">ביטול</button>
+        <button type="submit" class="confirm-ok report-send" id="aiReportSendBtn" disabled>שליחה</button>
+      </div>
+    </form>
+  </div>
+
   <!-- Members & list settings Modal -->
   <div class="modal-overlay hidden" id="accountOverlay">
     <div class="modal-sheet">

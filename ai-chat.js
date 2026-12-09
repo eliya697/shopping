@@ -94,23 +94,23 @@
     try { localStorage.removeItem(LEGACY_STORAGE_KEY); } catch (e) {}
   }
 
-  /*
-   * The conversation so far, compacted to text: photos become their summary, and the
-   * model's turns carry the product names it suggested.
-   */
+  /* One message as plain text: a photo becomes its summary, an answer carries the products it suggested. */
+  function messageAsText(m) {
+    let text = m.text || "";
+    if (m.image) text = (m.imageSummary ? `[צירפתי תמונה. מה שרואים בה: ${m.imageSummary}]` : "[צירפתי תמונה]") + "\n" + text;
+    if (m.missing && m.missing.length) text += `\nחסר: ${m.missing.map((i) => i.name).join(", ")}`;
+    (m.sections || []).forEach((s) => {
+      text += `\n${s.title}: ${s.items.map((i) => i.name).join(", ")}`;
+    });
+    return text;
+  }
+
+  /* The conversation so far, compacted to text. */
   function historyForServer() {
     return messages
       .filter((m) => !m.error && !m.local && !m.partial && !m.streaming)
       .slice(-HISTORY_TURNS)
-      .map((m) => {
-        let text = m.text || "";
-        if (m.image) text = (m.imageSummary ? `[צירפתי תמונה. מה שרואים בה: ${m.imageSummary}]` : "[צירפתי תמונה]") + "\n" + text;
-        if (m.missing && m.missing.length) text += `\nחסר: ${m.missing.map((i) => i.name).join(", ")}`;
-        (m.sections || []).forEach((s) => {
-          text += `\n${s.title}: ${s.items.map((i) => i.name).join(", ")}`;
-        });
-        return { role: m.role, text };
-      });
+      .map((m) => ({ role: m.role, text: messageAsText(m) }));
   }
 
   /* ---------- Rendering ---------- */
@@ -197,6 +197,7 @@
     }
     if (m.missing && m.missing.length) wrap.appendChild(renderSection({ title: "חסר לך למתכון", items: m.missing }, { missing: true }));
     (m.sections || []).forEach((s) => wrap.appendChild(renderSection(s)));
+    if (isReportable(m)) wrap.appendChild(reportButton(m));
     if (m.error && m.retry && index === messages.length - 1) {
       const retry = make("button", "small-btn", "🔄 נסו שוב");
       retry.addEventListener("click", () => {
@@ -220,12 +221,121 @@
   const nodeCache = new WeakMap(); // message -> { key, node }
   function messageNode(m, i) {
     const last = i === messages.length - 1;
-    const key = [(m.text || "").length, m.partial ? 1 : 0, m.error && m.retry && last ? 1 : 0].join("|");
+    const key = [(m.text || "").length, m.partial ? 1 : 0, m.error && m.retry && last ? 1 : 0, m.reported ? 1 : 0].join("|");
     const hit = nodeCache.get(m);
     if (hit && hit.key === key && !m.streaming) return hit.node;
     const node = renderMessage(m, i);
     if (!m.streaming) nodeCache.set(m, { key, node });
     return node;
+  }
+
+  /* ---------- "Report this answer" (Google Play's AI-generated content policy) ---------- */
+  const REPORT_TIMEOUT_MS = 20000;
+  let reporting = null; // the answer the report sheet is open for
+  let reportSending = false;
+
+  /* Every finished answer the AI wrote can be reported (not our own error texts or on-device messages). */
+  const isReportable = (m) =>
+    m.role === "model" && !m.error && !m.local && !m.streaming &&
+    !!(m.text || (m.sections && m.sections.length) || (m.missing && m.missing.length));
+
+  function reportButton(m) {
+    const row = make("div", "ai-msg-actions");
+    const btn = make("button", "ai-report-btn" + (m.reported ? " done" : ""), m.reported ? "✓ דווח" : "🚩 דיווח");
+    btn.type = "button";
+    btn.disabled = !!m.reported;
+    btn.setAttribute("aria-label", m.reported ? "התשובה דווחה" : "דיווח על התשובה");
+    btn.addEventListener("click", () => openReport(m));
+    row.appendChild(btn);
+    return row;
+  }
+
+  /* The question this answer replied to: the nearest earlier question in the chat. */
+  function questionFor(m) {
+    const at = messages.indexOf(m);
+    for (let i = at - 1; i >= 0; i--) {
+      if (messages[i].role === "user" && !messages[i].local) return messageAsText(messages[i]);
+    }
+    return "";
+  }
+
+  function openReport(m) {
+    if (m.reported) return;
+    reporting = m;
+    $.reportForm.reset();
+    $.reportSend.disabled = true;
+    $.reportSend.textContent = "שליחה";
+    $.reportOverlay.classList.remove("hidden");
+  }
+
+  function closeReport() {
+    reporting = null;
+    $.reportOverlay.classList.add("hidden");
+  }
+
+  async function submitReport(e) {
+    e.preventDefault();
+    const m = reporting;
+    const chosen = $.reportForm.querySelector('input[name="aiReportReason"]:checked');
+    if (!m || !chosen || reportSending) return;
+    if (!opts.getToken()) {
+      closeReport();
+      opts.onNeedAccount();
+      return;
+    }
+    reportSending = true;
+    $.reportSend.disabled = true;
+    $.reportSend.textContent = "שולחים…";
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REPORT_TIMEOUT_MS);
+    let res = null;
+    try {
+      res = await fetch(opts.backendUrl + "/api/ai/report", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + opts.getToken() },
+        body: JSON.stringify({
+          reason: chosen.value,
+          note: $.reportNote.value.trim(),
+          question: questionFor(m),
+          answer: messageAsText(m),
+        }),
+        signal: controller.signal,
+      });
+    } catch (err) {
+      res = null; // offline, or the server didn't answer in time
+    } finally {
+      clearTimeout(timer);
+      reportSending = false;
+    }
+    if (res && res.ok) {
+      // Saved even if the sheet was closed while sending: the answer shows as reported.
+      m.reported = true;
+      if (reporting === m) closeReport();
+      opts.showToast("תודה! הדיווח נשלח וייבדק 🙏", 3000);
+      render();
+      return;
+    }
+    if (reporting !== m) return; // the sheet was closed meanwhile
+    $.reportSend.disabled = false;
+    $.reportSend.textContent = "שליחה";
+    if (res && res.status === 401) {
+      closeReport();
+      opts.showToast(ERRORS.INVALID_TOKEN, 3500);
+    } else if (res && res.status === 429) {
+      opts.showToast("שלחתם הרבה דיווחים בשעה האחרונה. נסו שוב מאוחר יותר.", 3500);
+    } else {
+      opts.showToast(navigator.onLine === false ? ERRORS.offline : "לא הצלחנו לשלוח את הדיווח. נסו שוב.", 3500);
+    }
+  }
+
+  function setupReport() {
+    $.reportForm.addEventListener("submit", submitReport);
+    $.reportForm.addEventListener("change", () => {
+      if (!reportSending) $.reportSend.disabled = !$.reportForm.querySelector('input[name="aiReportReason"]:checked');
+    });
+    $.reportCancel.addEventListener("click", closeReport);
+    // A tap on the backdrop (and Android's back button, which clicks it) closes the sheet.
+    $.reportOverlay.addEventListener("click", (e) => { if (e.target === $.reportOverlay) closeReport(); });
   }
 
   /* Fresh chat: a greeting; the suggestion chips sit in the input dock. */
@@ -578,6 +688,7 @@
   }
 
   function newChat() {
+    closeReport();
     conversation++;
     if (inFlight) inFlight.abort(); // the server stops the Gemini call too
     inFlight = null;
@@ -631,10 +742,13 @@
       bar: el("aiBar"), input: el("aiInput"), send: el("aiSendBtn"), mic: el("aiMicBtn"),
       voicePanel: el("aiVoicePanel"), voiceText: el("aiVoiceText"), voiceStop: el("aiVoiceStopBtn"),
       newChat: el("aiNewChatBtn"),
+      reportOverlay: el("aiReportOverlay"), reportForm: el("aiReportForm"), reportNote: el("aiReportNote"),
+      reportSend: el("aiReportSendBtn"), reportCancel: el("aiReportCancelBtn"),
     };
     forgetStoredChat(); // always start fresh
     renderChips();
     setupVoice();
+    setupReport();
     $.send.addEventListener("click", () => send($.input.value));
     $.input.addEventListener("keydown", (e) => { if (e.key === "Enter") send($.input.value); });
     $.gateBtn.addEventListener("click", () => opts.onNeedAccount());

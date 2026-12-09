@@ -1578,6 +1578,45 @@ html.is-scrolling .btn-premium { animation-play-state: paused; }
 }
 .ai-import-btn:not(:disabled):active { transform: scale(0.98); }
 
+/* "🚩 דיווח" under every AI answer: quiet until needed. */
+.ai-msg-actions { display: flex; align-self: flex-start; margin-top: -4px; }
+.ai-report-btn {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-dim);
+  padding: 7px 10px;
+  border-radius: 999px;
+  min-height: 32px;
+  transition: background-color 0.15s, color 0.15s;
+}
+.ai-report-btn:not(:disabled):active { background: var(--danger-soft); color: var(--danger); }
+.ai-report-btn.done { color: var(--accent-text); cursor: default; }
+
+/* The report sheet (a centered dialog, like the confirm dialog). */
+.report-sheet { max-width: 380px; }
+.report-title { margin: 0 0 14px; font-size: 1.1rem; font-weight: 800; text-align: center; }
+.report-reasons { border: 0; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.report-reasons legend { padding: 0; margin-bottom: 8px; font-size: 0.9rem; font-weight: 700; color: var(--text-dim); }
+.report-reason {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  font-size: 0.92rem;
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.report-reason input { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.report-reason:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.report-reason:has(input:focus-visible) { box-shadow: var(--focus-ring); }
+.report-note-input { display: block; min-height: 64px; font-size: 1rem; }
+.confirm-sheet.report-sheet .report-fineprint { margin: 10px 2px 16px; font-size: 0.76rem; line-height: 1.5; color: var(--text-dim); text-align: start; }
+.report-send { background: var(--accent); color: var(--on-accent); }
+.report-send:disabled { opacity: 0.45; cursor: default; }
+
 /* The answer while it is being written. */
 .ai-bubble.streaming::after {
   content: "";
@@ -2195,6 +2234,8 @@ img, svg { -webkit-user-drag: none; user-drag: none; }
   .chip:hover, .quick-chip:hover, .suggestion-chip:hover, .cat-option:hover { background-color: var(--glass-hover); }
   .nav-btn:hover:not(.active) { color: var(--text); }
   .list-remove:hover { background: var(--danger-soft); opacity: 1; }
+  .ai-report-btn:not(:disabled):hover { background: var(--danger-soft); color: var(--danger); }
+  .report-reason:hover { border-color: var(--accent); }
   .item-main { cursor: pointer; }
   .item-row:hover .item-content { background: var(--glass-hover); }
 

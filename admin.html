@@ -85,6 +85,9 @@
   .chip.owner-chip { cursor: default; font-weight: 700; }
   .id { cursor: copy; }
   .empty { text-align: center; padding: 24px; color: var(--text-dim); }
+  td.text { min-width: 160px; max-width: 360px; white-space: pre-wrap; word-break: break-word; vertical-align: top; }
+  td.text summary { cursor: pointer; }
+  td.text details[open] summary { color: var(--text-dim); margin-bottom: 4px; }
   .tools { display: flex; flex-wrap: wrap; gap: 10px; }
   .tool-note { font-size: 13px; margin-top: 10px; }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 18px; border-radius: 10px; font-size: 14px; box-shadow: var(--shadow); z-index: 20; max-width: calc(100% - 32px); }
@@ -132,6 +135,19 @@
         <div class="stat"><div class="label">מסד נתונים</div><div class="value" id="statDb">—</div><div class="sub" id="statDbSub"></div></div>
         <div class="stat"><div class="label">משתמשים · רשימות</div><div class="value" id="statCounts">—</div><div class="sub" id="statItems"></div></div>
       </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>דיווחים על AI Chef <span class="dim" id="reportsCount"></span></h2>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>מתי</th><th>משתמש</th><th>סיבה</th><th>שאלה</th><th>תשובה</th><th>הערה</th><th></th></tr></thead>
+          <tbody id="reportsBody"><tr><td colspan="7" class="empty">טוען…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="tool-note dim">תשובות שמשתמשים דיווחו עליהן מתוך האפליקציה. "טופל" מוחק את הדיווח. דיווחים נמחקים לבד אחרי 180 יום.</p>
     </section>
 
     <section>

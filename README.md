@@ -61,7 +61,7 @@ shop app/
     ├── ai.js               # /api/ai/chat: Gemini call with model fallback + retries, auth, rate limit
     ├── pairing.js          # /api/pair: 6-digit device pairing codes
     ├── sockets.js          # Socket.io auth + events
-    ├── admin.js            # /api/admin/* (login, health, users, lists, cleanup, export)
+    ├── admin.js            # /api/admin/* (login, health, users, lists, AI reports, cleanup, export)
     ├── db.js               # libSQL/Turso schema, additive migrations, queries
     └── test/               # end-to-end socket tests:  npm test  (server must be running)
 ```
@@ -191,6 +191,7 @@ A device that already has items never loses them to an empty server answer. If t
 - **Resilient Gemini client:** on startup the server lists the models the key can use. The Render log then shows either `[ai] Gemini key OK — … using <model>` or the exact reason it failed. Each question tries `GEMINI_MODEL`, then `gemini-flash-latest`, `gemini-2.5-flash`, `gemini-2.0-flash`, and then **every Flash model the key's model list reports** (newest stable first), up to 5 models. A model that answers "not found" is skipped from then on. Transient failures (503 "overloaded", 500, timeouts, malformed JSON) are retried with backoff. If Gemini rejects the JSON schema, the question is retried without it, since the prompt also spells out the format. Everything fits in a 45-second budget. Failed calls don't count against the user's hourly limit.
 - **Quota (429):** Gemini's quotas are per model. On a 429 the model rests for Gemini's `retryDelay` (default 60 s), and after a **2-second pause** the question goes to the next model, ending with lite models (`gemini-flash-lite-latest`, `gemini-2.5-flash-lite`), which have separate, larger free quotas. That's at most 2 quota fallbacks per question, and transient errors get one retry per model. While every model is resting, the server answers at once without calling Gemini. The app shows *מכסת ה-AI הזמנית התמלאה. נסו שוב בעוד דקה.*, and the send button locks for 3 s after each question so a double tap can't fire two requests. `gemini-1.5-flash`, `gemini-2.0-flash-lite` and `gemini-1.5-pro` are tried first only if the key's model list still offers them (Google retired the 1.5 models).
 - **Errors say why:** `AI_DISABLED` (no key), `INVALID_TOKEN`, `RATE_LIMITED` (our 40/hour), `AI_QUOTA` (Gemini's quota), or `AI_FAILED` with a `reason` (`invalid_key`, `forbidden`, `model_not_found`, `overloaded`, `timeout`, `bad_response`). The app shows a specific Hebrew message for each.
+- **Report an answer** (Google Play's AI-generated content policy): every AI answer has a quiet **🚩 דיווח** button. It opens a dialog with a reason (offensive / wrong / unsafe / other) and an optional note, and sends `POST /api/ai/report { reason, note, question, answer }` (Bearer token, 20 reports per user per hour, works even when Gemini is off). Reports land in the `ai_reports` table and in the dashboard's **דיווחים על AI Chef** table, where **✓ טופל** deletes one. They're deleted with the account, and automatically after 180 days.
 - **Cold start:** while Render wakes up (network errors, proxy 502/503/504, `SERVER_UNAVAILABLE`), the chat shows *השרת מתעורר, מיד מתחברים…* and keeps retrying for up to ~100 s instead of failing.
 - **Diagnose in production:** `GET /api/ai/status` returns `{ enabled, ok, model, tryOrder, availableFlash, notFound, reason, lastError: { reason, detail, model }, checkedAt }` (no secrets; any key in Gemini's error text is redacted). Add `?refresh=1` to re-run the key check (at most once a minute). Failed answers also carry `reason` and Gemini's own `detail`, which the chat shows under the Hebrew error. A missing key answers `AI_DISABLED` with the message *מפתח GEMINI_API_KEY חסר בשרת (Render)*. If `reason` is `invalid_key`, re-paste `GEMINI_API_KEY` in Render (surrounding spaces and quotes are stripped automatically).
 
@@ -220,6 +221,7 @@ Every `/api/admin/*` route except `check`, `login` and `claim-owner` is behind `
 | `GET /api/admin/users` · `DELETE /api/admin/users/:id` | users with last activity and list ids; deleting removes their owned lists and memberships and disconnects them |
 | `GET /api/admin/lists` · `DELETE /api/admin/lists/:id` | lists with item/member counts; members are evicted live |
 | `POST /api/admin/cleanup` | permanently deletes items checked more than 14 days ago |
+| `GET /api/admin/ai-reports` · `DELETE /api/admin/ai-reports/:id` | AI Chef answers people reported (newest first, with the reporter's name); deleting marks one handled |
 | `GET /api/admin/export` | full JSON backup of every table (includes token hashes, so keep it private) |
 
 ### Sign in with Google
