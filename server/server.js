@@ -14,6 +14,7 @@ const authRouter = require("./auth");
 const { createNotifier, pushRouter } = require("./notify");
 const { slidingWindow } = require("./rate-limit");
 const { startKeepAlive } = require("./keep-alive");
+const { startMailKeyCheck } = require("./mail");
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -194,6 +195,7 @@ server.listen(PORT, () => {
 store.init(); // connects + migrates in the background, retrying until the database answers
 aiRouter.checkGemini(); // logs whether the Gemini key works and which model will be used
 const keepAlive = startKeepAlive(); // on Render only: pings our own public URL so the free instance never idles
+const mailKeyCheck = startMailKeyCheck(); // uses the Brevo key every few days, or it expires after 90 idle days
 const dailyCleanup = adminRouter.startDailyCleanup(sockets); // abandoned empty guest accounts, once a day
 
 /*
@@ -207,6 +209,7 @@ async function shutdown() {
   shuttingDown = true;
   setTimeout(() => process.exit(0), 10000).unref();
   keepAlive.stop();
+  mailKeyCheck.stop();
   dailyCleanup.stop();
   io.close();
   const closed = new Promise((resolve) => server.close(resolve));

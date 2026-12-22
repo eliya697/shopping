@@ -284,7 +284,7 @@ Users on the old version (cache `shopping-list-v2`) have no banner code yet, so 
    | `GOOGLE_CLIENT_ID` | OAuth client id (type *Web application*) from [Google Cloud Console](https://console.cloud.google.com/apis/credentials); enables *Sign in with Google*. Add `https://eliya697.github.io` and `http://localhost:5173` as Authorized JavaScript origins |
    | `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | from `npx web-push generate-vapid-keys`; enable push notifications. Generate once and keep them: new keys drop every existing subscription |
    | `FCM_SERVICE_ACCOUNT` | push in the Android app: the Firebase project's service-account key (Firebase console → Project settings → Service accounts → *Generate new private key*), the whole JSON or its base64 |
-   | `BREVO_API_KEY` | optional: an API key from [Brevo](https://www.brevo.com) (free tier) for *forgot password* emails. Render's free plan blocks SMTP, so mail goes through Brevo's HTTP API. Without it the app shows other ways back in |
+   | `BREVO_API_KEY` | optional: an API key from [Brevo](https://www.brevo.com) (free tier) for *forgot password* emails. Render's free plan blocks SMTP, so mail goes through Brevo's HTTP API. Without it the app shows other ways back in. Brevo expires a key after 90 days without use, so the server uses it at startup and every 3 days (a read-only call, no email) and logs `[mail] Brevo key OK` or the failure. Leave *Block unknown IP addresses* off in Brevo: Render's outbound IP can change |
    | `MAIL_FROM` / `MAIL_FROM_NAME` | the sender address (verified in Brevo) and name for those emails |
 
    `PORT` is set by Render automatically.

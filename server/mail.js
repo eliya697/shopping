@@ -13,9 +13,15 @@
  *
  * Without them `enabled` is false: the app then offers the other ways back into an
  * account (Google, or a code from a signed-in device) instead of "email me a code".
+ *
+ * Brevo expires a key that wasn't used for 90 days, and resets are rare enough for that to
+ * happen unnoticed, so startMailKeyCheck() uses the key every few days without sending anything.
  */
 
 const API_URL = "https://api.brevo.com/v3/smtp/email";
+// A read-only call that a key restricted to "Transactional email" may make: the last day's sending totals.
+const KEY_CHECK_URL = "https://api.brevo.com/v3/smtp/statistics/aggregatedReport?days=1";
+const KEY_CHECK_INTERVAL_MS = 3 * 24 * 60 * 60 * 1000;
 
 function loadMailConfig(env = process.env) {
   const apiKey = (env.BREVO_API_KEY || "").trim();
@@ -67,4 +73,39 @@ function resetCodeEmail(code, minutes) {
   return { subject, text, html };
 }
 
-module.exports = { createMailer, loadMailConfig, resetCodeEmail };
+/*
+ * Uses the Brevo key now and every few days: keeps it from expiring, and logs it when the key
+ * stops working (expired, deleted, or this server's IP blocked) before a user runs into it.
+ */
+function startMailKeyCheck({
+  config = loadMailConfig(),
+  url = KEY_CHECK_URL,
+  intervalMs = KEY_CHECK_INTERVAL_MS,
+  timeoutMs = 30 * 1000,
+  log = console,
+} = {}) {
+  if (!config) return { enabled: false, stop() {} };
+
+  async function check() {
+    try {
+      const res = await fetch(url, {
+        headers: { "api-key": config.apiKey, Accept: "application/json" },
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      const body = await res.text().catch(() => ""); // read it in any case so the connection is released
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${body.slice(0, 300)}`);
+      log.log("[mail] Brevo key OK");
+      return true;
+    } catch (err) {
+      log.warn(`[mail] Brevo key check failed, "forgot password" emails may not go out: ${err.message}`);
+      return false;
+    }
+  }
+
+  const first = check();
+  const timer = setInterval(check, intervalMs);
+  timer.unref(); // never keeps the process alive on shutdown
+  return { enabled: true, first, check, stop: () => clearInterval(timer) };
+}
+
+module.exports = { createMailer, loadMailConfig, resetCodeEmail, startMailKeyCheck };
