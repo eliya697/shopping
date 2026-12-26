@@ -10,7 +10,13 @@ const json = async (path, opts = {}) => {
   return { status: r.status, body: await r.json().catch(() => ({})) };
 };
 const bearer = (token) => ({ authorization: "Bearer " + token });
-const register = async (name) => (await json("/api/register", { method: "POST", body: JSON.stringify({ username: name }) })).body;
+// Email accounts, not guests: the suite shares one server, and /api/register allows 20 an hour per address.
+const register = async (name) => {
+  const email = `${name.replace(/\W/g, "").toLowerCase()}.${Date.now()}@example.com`;
+  const r = await json("/api/auth/register", { method: "POST", body: JSON.stringify({ name, email, password: "test-pass-123" }) });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  return r.body;
+};
 const status = (p) => json("/api/testers", { headers: p ? bearer(p.token) : {} });
 const join = (p, email) => json("/api/testers", { method: "POST", headers: p ? bearer(p.token) : {}, body: JSON.stringify({ email }) });
 
