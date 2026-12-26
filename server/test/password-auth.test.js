@@ -203,7 +203,10 @@ const verify = async (credential) => JSON.parse(credential);
   // 14. Merging keeps an email sign-in that only the merged account had.
   const lost = await call("POST", "/register", { name: "Lost", email: "lost@example.com", password: "12345678" });
   const fresh = await store.createUser("Fresh");
+  await store.saveTesterRequest(lost.body.user.userId, "lost@gmail.com"); // a Google Play volunteer moves along
   await store.mergeAccounts(lost.body.user.userId, fresh.user.userId);
+  assert.equal((await store.getTesterRequest(fresh.user.userId)).email, "lost@gmail.com");
+  assert.equal(await store.getTesterRequest(lost.body.user.userId), null);
   const back = await call("POST", "/login", { email: "lost@example.com", password: "12345678" });
   assert.equal(back.body.user.userId, fresh.user.userId);
 

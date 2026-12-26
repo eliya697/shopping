@@ -1400,6 +1400,7 @@ label.row, .row-btn { cursor: pointer; }
 }
 .pw-toggle[aria-pressed="true"] { opacity: 1; }
 .field-hint { margin: 6px 4px 0; font-size: 0.76rem; color: var(--text-dim); }
+.field-hint a { color: var(--accent-text); }
 .auth-submit { margin-top: 16px; }
 .auth-h2 { margin: 0; font-size: 1.15rem; font-weight: 800; }
 .auth-text { margin: 0; font-size: 0.9rem; line-height: 1.55; color: var(--text-dim); }
@@ -1897,6 +1898,7 @@ button, a, label.row, input, .item-main { touch-action: manipulation; }
 .card-sub { font-size: 0.8rem; color: var(--text-dim); margin-top: 2px; line-height: 1.4; }
 .card-actions { display: flex; gap: 8px; }
 .card-actions .btn { min-height: 46px; }
+.tester-card { border-color: var(--accent); }
 .btn.grow { flex: 1; }
 .btn.loading { animation: blink 1s ease-in-out infinite; pointer-events: none; }
 
@@ -1994,6 +1996,7 @@ body[data-tab="home"] .fab { display: flex; }
   .wide-only { display: none !important; }
   /* The hero is the whole screen now: let it breathe. */
   .home-body > .list-hero { margin-bottom: 0; }
+  .home-body > .tester-card { margin-top: 14px; }
   .list-hero .btn-cta { min-height: 60px; font-size: 1.1rem; }
 }
 @media (min-width: 700px) {
@@ -2153,6 +2156,7 @@ img, svg { -webkit-user-drag: none; user-drag: none; }
   }
   .home-body > * { margin-bottom: 0; }
   .home-body > .list-hero { grid-column: 1; grid-row: 1 / span 2; }
+  .home-body > .tester-card { grid-column: 1 / -1; }
   .home-body > #familyCard { grid-column: 2; grid-row: 1; }
   .home-body > .chef-card { grid-column: 2; grid-row: 2; }
   .home-body > #homeListsSection { grid-column: 1; }

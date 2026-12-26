@@ -76,6 +76,21 @@
         </button>
       </section>
 
+      <!-- Android only, while the owner is looking for Google Play testers (see "Google Play testers" in app.js) -->
+      <section class="card dash-card tester-card hidden" id="testerCard" aria-labelledby="testerTitle">
+        <div class="card-head">
+          <span class="card-icon" id="testerIcon" aria-hidden="true">🚀</span>
+          <div class="card-head-text">
+            <div class="card-title" id="testerTitle"></div>
+            <div class="card-sub" id="testerText"></div>
+          </div>
+        </div>
+        <div class="card-actions">
+          <button class="btn btn-soft grow" id="testerYesBtn"></button>
+          <button class="btn btn-ghost" id="testerNoBtn"></button>
+        </div>
+      </section>
+
       <!-- Everything below the hero is for wider screens. On a phone it lives in the
            header badge and the dock (AI Chef, Lists). -->
       <!-- Family sharing -->
@@ -399,6 +414,15 @@
             </div>
             <input type="checkbox" class="switch" id="themeSwitch" role="switch">
           </label>
+          <!-- The way back for someone who pressed "not now" on the home card -->
+          <button class="row row-btn hidden" id="testerRow">
+            <span class="row-icon">🚀</span>
+            <div class="row-main">
+              <div class="row-title" id="testerRowTitle"></div>
+              <div class="row-sub" id="testerRowSub"></div>
+            </div>
+            <span class="row-chev">‹</span>
+          </button>
           <button class="row row-btn" id="shareAppBtn">
             <span class="row-icon">📲</span>
             <div class="row-main">
@@ -799,6 +823,24 @@
         <div class="field-hint">לפחות 8 תווים</div>
         <div class="welcome-status hidden" id="passwordStatus" role="status"></div>
         <button type="submit" class="btn btn-primary btn-block auth-submit" id="passwordSaveBtn">שמירה</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Volunteering to test on Google Play -->
+  <div class="modal-overlay hidden" id="testerOverlay">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h2>🙏 תודה שאתם עוזרים!</h2>
+        <button class="icon-btn" id="closeTesterBtn" aria-label="סגור">✕</button>
+      </div>
+      <form class="modal-body" id="testerForm" novalidate>
+        <label class="field-label" for="testerEmailInput">ה-Gmail שמחובר ל-Google Play בטלפון שלכם</label>
+        <input type="email" class="text-field" id="testerEmailInput" maxlength="254" autocomplete="email" inputmode="email" dir="ltr" placeholder="name@gmail.com">
+        <div class="field-hint">נוסיף את הכתובת לקבוצת הבודקים ב-Google. כשהכול מוכן, כפתור ההתקנה יופיע כאן במסך הבית.</div>
+        <div class="field-hint">הכתובת תשמש רק לבדיקה הזאת. <a href="privacy.html" target="_blank" rel="noopener">מדיניות פרטיות</a></div>
+        <div class="welcome-status hidden" id="testerStatus" role="status"></div>
+        <button type="submit" class="btn btn-primary btn-block auth-submit" id="testerSendBtn">אישור והצטרפות</button>
       </form>
     </div>
   </div>

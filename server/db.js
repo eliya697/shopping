@@ -120,6 +120,22 @@ const SCHEMA = [
   )`,
   "CREATE INDEX IF NOT EXISTS idx_ai_reports_created ON ai_reports(created_at)",
   "CREATE INDEX IF NOT EXISTS idx_ai_reports_user ON ai_reports(user_id)",
+  /*
+   * People who offered to test the app on Google Play (see testers.js): the address of
+   * their Google account, and when the owner added it to the testers' group. Deleted with
+   * the account, by the owner, and after 180 days.
+   */
+  `CREATE TABLE IF NOT EXISTS tester_requests (
+    user_id     TEXT PRIMARY KEY,
+    email       TEXT NOT NULL,
+    created_at  INTEGER NOT NULL,
+    added_at    INTEGER
+  )`,
+  /* Switches the owner sets from admin.html. */
+  `CREATE TABLE IF NOT EXISTS app_settings (
+    key         TEXT PRIMARY KEY,
+    value       TEXT NOT NULL
+  )`,
 ];
 
 async function columnsOf(table) {
@@ -447,6 +463,8 @@ async function mergeAccounts(fromId, intoId) {
     q("UPDATE items SET added_by = ? WHERE added_by = ?", [intoId, fromId]),
     q("UPDATE push_subscriptions SET user_id = ? WHERE user_id = ?", [intoId, fromId]),
     q("UPDATE ai_reports SET user_id = ? WHERE user_id = ?", [intoId, fromId]),
+    q("UPDATE OR IGNORE tester_requests SET user_id = ? WHERE user_id = ?", [intoId, fromId]), // ignored when `into` volunteered too
+    q("DELETE FROM tester_requests WHERE user_id = ?", [fromId]),
     q("UPDATE users SET last_seen_at = ? WHERE user_id = ?", [now, intoId]),
     q("DELETE FROM users WHERE user_id = ?", [fromId]),
     // A Google account linked only to `from` now signs in as `into` (deleted row first: google_sub is unique).
@@ -749,6 +767,7 @@ async function adminDeleteUser(userId) {
     q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
     q("DELETE FROM push_subscriptions WHERE user_id = ?", [userId]),
     q("DELETE FROM ai_reports WHERE user_id = ?", [userId]),
+    q("DELETE FROM tester_requests WHERE user_id = ?", [userId]),
     q("DELETE FROM users WHERE user_id = ?", [userId]),
   ]);
   return { user, deletedLists: affected, leftLists: memberOf };
@@ -780,6 +799,7 @@ async function deleteAccount(userId) {
     q("DELETE FROM user_tokens WHERE user_id = ?", [userId]),
     q("DELETE FROM push_subscriptions WHERE user_id = ?", [userId]),
     q("DELETE FROM ai_reports WHERE user_id = ?", [userId]),
+    q("DELETE FROM tester_requests WHERE user_id = ?", [userId]),
     ...(login && login.login_email ? [q("DELETE FROM password_resets WHERE email = ?", [login.login_email])] : []),
     q("DELETE FROM users WHERE user_id = ?", [userId]),
   ]);
@@ -855,15 +875,63 @@ async function listAiReports(limit = 200) {
 const deleteAiReport = async (reportId) => (await run("DELETE FROM ai_reports WHERE report_id = ?", [reportId])) > 0;
 const purgeOldAiReports = (olderThanMs) => run("DELETE FROM ai_reports WHERE created_at < ?", [Date.now() - olderThanMs]);
 
+/* ---------- Google Play test volunteers ---------- */
+const testerRow = (r) => ({ userId: r.user_id, email: r.email, createdAt: r.created_at, addedAt: r.added_at || null });
+
+async function getTesterRequest(userId) {
+  const row = await get("SELECT * FROM tester_requests WHERE user_id = ?", [userId]);
+  return row ? testerRow(row) : null;
+}
+
+/* One per account. Another address starts over as "waiting"; the same one keeps its state. */
+async function saveTesterRequest(userId, email) {
+  await run(`
+    INSERT INTO tester_requests (user_id, email, created_at) VALUES (?, ?, ?)
+    ON CONFLICT(user_id) DO UPDATE SET
+      added_at = CASE WHEN email = excluded.email THEN added_at ELSE NULL END,
+      created_at = CASE WHEN email = excluded.email THEN created_at ELSE excluded.created_at END,
+      email = excluded.email`, [userId, email, Date.now()]);
+  return getTesterRequest(userId);
+}
+
+/* Oldest first, with the account's current name. */
+async function listTesterRequests() {
+  const rows = await all(`
+    SELECT t.*, u.username FROM tester_requests t LEFT JOIN users u ON u.user_id = t.user_id
+     ORDER BY t.created_at, t.rowid`);
+  return rows.map((r) => ({ ...testerRow(r), username: r.username || null }));
+}
+
+/* Returns how many were marked (already marked ones keep their date). */
+async function markTestersAdded(userIds) {
+  if (!userIds.length) return 0;
+  const now = Date.now();
+  const results = await writeBatch(userIds.map((id) =>
+    q("UPDATE tester_requests SET added_at = ? WHERE user_id = ? AND added_at IS NULL", [now, id])));
+  return results.reduce((sum, r) => sum + r.rowsAffected, 0);
+}
+
+const deleteTesterRequest = async (userId) => (await run("DELETE FROM tester_requests WHERE user_id = ?", [userId])) > 0;
+const purgeOldTesterRequests = (olderThanMs) => run("DELETE FROM tester_requests WHERE created_at < ?", [Date.now() - olderThanMs]);
+
+/* ---------- Owner's switches ---------- */
+async function getSetting(key) {
+  const row = await get("SELECT value FROM app_settings WHERE key = ?", [key]);
+  return row ? row.value : null;
+}
+const setSetting = (key, value) =>
+  run("INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", [key, String(value)]);
+
 /* Full JSON dump (includes token hashes so it can be restored; treat as sensitive). */
 async function exportAll() {
-  const [users, tokens, lists, members, items, aiReports] = await readBatch([
+  const [users, tokens, lists, members, items, aiReports, testers] = await readBatch([
     "SELECT * FROM users",
     "SELECT * FROM user_tokens",
     "SELECT * FROM lists",
     "SELECT * FROM list_members",
     "SELECT * FROM items",
     "SELECT * FROM ai_reports",
+    "SELECT * FROM tester_requests",
   ]);
   const plain = (res) => res.rows.map((r) => Object.fromEntries(res.columns.map((c) => [c, r[c]])));
   return {
@@ -877,6 +945,7 @@ async function exportAll() {
       list_members: plain(members),
       items: plain(items),
       ai_reports: plain(aiReports),
+      tester_requests: plain(testers),
     },
   };
 }
@@ -955,5 +1024,13 @@ module.exports = {
   listAiReports,
   deleteAiReport,
   purgeOldAiReports,
+  getTesterRequest,
+  saveTesterRequest,
+  listTesterRequests,
+  markTestersAdded,
+  deleteTesterRequest,
+  purgeOldTesterRequests,
+  getSetting,
+  setSetting,
   exportAll,
 };

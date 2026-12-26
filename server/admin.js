@@ -25,6 +25,7 @@ const crypto = require("crypto");
 const express = require("express");
 const store = require("./db");
 const roles = require("./roles");
+const testers = require("./testers");
 const { slidingWindow } = require("./rate-limit");
 
 const MIN_KEY_LENGTH = 16;
@@ -297,6 +298,34 @@ function adminRouter(sockets, requireAdmin) {
     res.json({ ok: true });
   }));
 
+  /* People who offered to test on Google Play, and the switch for the invitation in the app (testers.js). */
+  router.get("/testers", handle(async (_req, res) => {
+    const [open, requests] = await Promise.all([testers.isOpen(), store.listTesterRequests()]);
+    res.json({ open, requests });
+  }));
+
+  router.post("/testers/open", handle(async (req, res) => {
+    if (typeof req.body?.open !== "boolean") return res.status(400).json({ error: "open must be true or false" });
+    await testers.setOpen(req.body.open);
+    console.log(`[admin] the invitation to test on Google Play is ${req.body.open ? "on" : "off"}`);
+    res.json({ ok: true, open: req.body.open });
+  }));
+
+  /* { userIds }: the owner added these people to the testers' group; their app now shows the install link. */
+  router.post("/testers/added", handle(async (req, res) => {
+    const userIds = req.body?.userIds;
+    if (!Array.isArray(userIds) || userIds.length > 200 || !userIds.every((id) => typeof id === "string" && ID_RE.test(id))) {
+      return res.status(400).json({ error: "invalid user ids" });
+    }
+    res.json({ ok: true, marked: await store.markTestersAdded(userIds) });
+  }));
+
+  router.delete("/testers/:id", handle(async (req, res) => {
+    if (!ID_RE.test(req.params.id)) return res.status(400).json({ error: "invalid user id" });
+    if (!(await store.deleteTesterRequest(req.params.id))) return res.status(404).json({ error: "request not found" });
+    res.json({ ok: true });
+  }));
+
   router.get("/export", handle(async (_req, res) => {
     const dump = await store.exportAll();
     const stamp = new Date().toISOString().replace(/[:.]/g, "-");
@@ -324,10 +353,11 @@ async function removeAbandonedAccounts(sockets) {
  * The same account cleanup once a day on its own (first a few minutes after start), so
  * the database doesn't depend on someone pressing the button. Only accounts that hold
  * nothing are removed; checked items are never purged automatically. AI answer reports
- * older than 180 days are deleted too (the privacy policy promises it).
+ * and test volunteers older than 180 days are deleted too (the privacy policy promises it).
  */
 const DAILY_MS = 24 * 60 * 60 * 1000;
 const AI_REPORT_MAX_AGE_MS = 180 * DAILY_MS;
+const TESTER_MAX_AGE_MS = 180 * DAILY_MS;
 function startDailyCleanup(sockets, { firstDelayMs = 5 * 60 * 1000 } = {}) {
   const run = async () => {
     if (!store.isReady()) return;
@@ -342,6 +372,12 @@ function startDailyCleanup(sockets, { firstDelayMs = 5 * 60 * 1000 } = {}) {
       if (removed) console.log(`[cleanup] removed ${removed} AI reports older than 180 days`);
     } catch (err) {
       console.error("[cleanup] old AI reports failed:", err.message);
+    }
+    try {
+      const removed = await store.purgeOldTesterRequests(TESTER_MAX_AGE_MS);
+      if (removed) console.log(`[cleanup] removed ${removed} test volunteers older than 180 days`);
+    } catch (err) {
+      console.error("[cleanup] old test volunteers failed:", err.message);
     }
   };
   const first = setTimeout(run, firstDelayMs);

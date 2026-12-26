@@ -16,6 +16,9 @@
   let users = [];
   let lists = [];
   let reports = [];
+  let testers = [];
+  let testersOpen = false;
+  let copiedTesters = []; // user ids behind the addresses last copied: exactly these get marked as added
 
   /* ---------- Session ---------- */
   function readSession() {
@@ -389,6 +392,115 @@
     }
   }
 
+  /* ---------- Google Play test volunteers ---------- */
+  async function loadTesters() {
+    try {
+      const data = await api("/testers");
+      testers = data.requests;
+      testersOpen = data.open;
+    } catch (err) {
+      if (err.status !== 404) throw err;
+      // The site updated before the server did (Render deploys a few minutes later).
+      $("testersBody").replaceChildren(el("tr", {}, el("td", { colSpan: 5, className: "empty" }, "השרת עוד לא עודכן לגרסה עם בודקים")));
+      return;
+    }
+    renderTesters();
+  }
+
+  const waitingTesters = () => testers.filter((t) => !t.addedAt);
+
+  function renderTesters() {
+    $("testersCount").textContent = `(${numberFmt.format(testers.length)})`;
+    $("testersPill").className = testersOpen ? "pill ok" : "pill warn";
+    $("testersPill").textContent = testersOpen ? "ההזמנה מופיעה באפליקציה" : "ההזמנה כבויה";
+    const toggle = $("testersOpenBtn");
+    setBusy(toggle, false, testersOpen ? "כיבוי ההזמנה" : "הפעלת ההזמנה באפליקציה");
+    toggle.className = testersOpen ? "ghost small" : "small";
+
+    const waiting = waitingTesters();
+    copiedTesters = copiedTesters.filter((id) => waiting.some((t) => t.userId === id));
+    $("testersTools").classList.toggle("hidden", !waiting.length);
+    $("testersCopyBtn").textContent = waiting.length === 1 ? "1. העתקת הכתובת החדשה" : `1. העתקת ${numberFmt.format(waiting.length)} הכתובות החדשות`;
+    $("testersAddedBtn").disabled = !copiedTesters.length;
+
+    const body = $("testersBody");
+    body.replaceChildren();
+    if (!testers.length) {
+      body.append(el("tr", {}, el("td", { colSpan: 5, className: "empty" },
+        testersOpen ? "עוד אף אחד לא הצטרף" : "ההזמנה כבויה. מפעילים אותה בכפתור למעלה")));
+      return;
+    }
+    for (const t of [...testers].reverse()) {
+      const remove = el("button", { className: "danger small", onclick: () => removeTester(t, remove) }, "הסרה");
+      body.append(el("tr", {},
+        el("td", {}, t.username || el("span", { className: "dim" }, "—")),
+        el("td", {}, el("span", { className: "mono id", title: "לחצו להעתקה", onclick: () => copy(t.email) }, t.email)),
+        el("td", { title: dateFmt.format(t.createdAt) }, formatRelative(t.createdAt)),
+        el("td", {}, el("span", { className: t.addedAt ? "pill ok" : "pill warn" }, t.addedAt ? "נוסף לקבוצה" : "מחכה להוספה")),
+        el("td", { className: "actions" }, remove)));
+    }
+  }
+
+  async function toggleTesters() {
+    const button = $("testersOpenBtn");
+    const label = button.textContent;
+    setBusy(button, true, "…");
+    try {
+      testersOpen = (await api("/testers/open", { method: "POST", body: { open: !testersOpen } })).open;
+      toast(testersOpen ? "ההזמנה תופיע למשתמשי אנדרואיד בפתיחה הבאה של האפליקציה" : "ההזמנה כבויה", 4000);
+      renderTesters();
+    } catch (err) {
+      if (err.status !== 401) toast("הפעולה נכשלה: " + err.message, 5000);
+      setBusy(button, false, label);
+    }
+  }
+
+  async function copyTesters() {
+    const waiting = waitingTesters();
+    const emails = [...new Set(waiting.map((t) => t.email))].join(", ");
+    try {
+      await navigator.clipboard.writeText(emails);
+      toast("הכתובות הועתקו. עכשיו מדביקים אותן בקבוצה", 4000);
+    } catch (e) {
+      prompt("מעתיקים את הכתובות:", emails);
+    }
+    copiedTesters = waiting.map((t) => t.userId);
+    renderTesters();
+  }
+
+  async function markTestersAdded() {
+    if (!confirm("הוספתם לקבוצה את הכתובות שהעתקתם? עכשיו יופיע אצלם כפתור ההתקנה.")) return;
+    const button = $("testersAddedBtn");
+    setBusy(button, true, "…");
+    try {
+      const { marked } = await api("/testers/added", { method: "POST", body: { userIds: copiedTesters } });
+      copiedTesters = [];
+      toast(marked === 1 ? "סומן בודק אחד" : `סומנו ${numberFmt.format(marked)} בודקים`);
+      await loadTesters();
+    } catch (err) {
+      if (err.status !== 401) toast("הפעולה נכשלה: " + err.message, 5000);
+    } finally {
+      button.textContent = "3. הוספתי אותם ✓";
+      button.disabled = !copiedTesters.length;
+    }
+  }
+
+  async function removeTester(t, button) {
+    if (!confirm(`להסיר את ${t.email} מהרשימה כאן? מהקבוצה ב-Google מסירים בנפרד.`)) return;
+    setBusy(button, true, "…");
+    try {
+      await api("/testers/" + encodeURIComponent(t.userId), { method: "DELETE" });
+    } catch (err) {
+      if (err.status !== 404) {
+        if (err.status !== 401) toast("הפעולה נכשלה: " + err.message, 5000);
+        setBusy(button, false, "הסרה");
+        return;
+      }
+    }
+    testers = testers.filter((x) => x !== t);
+    renderTesters();
+  }
+
   /* ---------- AI Chef answer reports ---------- */
   const REPORT_REASONS = { offensive: "פוגעני", wrong: "מידע שגוי", unsafe: "מסוכן", other: "אחר" };
 
@@ -508,7 +620,7 @@
 
   /* ---------- Refresh loop ---------- */
   async function refreshAll() {
-    const results = await Promise.allSettled([loadHealth(), loadReports(), loadUsers(), loadLists()]);
+    const results = await Promise.allSettled([loadHealth(), loadTesters(), loadReports(), loadUsers(), loadLists()]);
     const failed = results.find((r) => r.status === "rejected");
     if (failed && failed.reason.status !== 401) {
       $("updatedAt").textContent = "שגיאה: " + failed.reason.message;
@@ -543,6 +655,9 @@
   $("loginForm").addEventListener("submit", login);
   $("logoutBtn").addEventListener("click", logout);
   $("refreshBtn").addEventListener("click", refreshAll);
+  $("testersOpenBtn").addEventListener("click", toggleTesters);
+  $("testersCopyBtn").addEventListener("click", copyTesters);
+  $("testersAddedBtn").addEventListener("click", markTestersAdded);
   $("cleanupBtn").addEventListener("click", cleanup);
   $("cleanupAccountsBtn").addEventListener("click", cleanupAccounts);
   $("backupBtn").addEventListener("click", downloadBackup);

@@ -90,6 +90,9 @@
   td.text details[open] summary { color: var(--text-dim); margin-bottom: 4px; }
   .tools { display: flex; flex-wrap: wrap; gap: 10px; }
   .tool-note { font-size: 13px; margin-top: 10px; }
+  .table-wrap + .tools { margin-top: 14px; }
+  .link-btn { display: inline-block; border: 1px solid var(--border); border-radius: 10px; padding: 7px 14px; color: var(--text); font-weight: 600; text-decoration: none; }
+  .link-btn:hover { background: var(--bg); }
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--text); color: var(--bg); padding: 10px 18px; border-radius: 10px; font-size: 14px; box-shadow: var(--shadow); z-index: 20; max-width: calc(100% - 32px); }
 </style>
 </head>
@@ -135,6 +138,26 @@
         <div class="stat"><div class="label">מסד נתונים</div><div class="value" id="statDb">—</div><div class="sub" id="statDbSub"></div></div>
         <div class="stat"><div class="label">משתמשים · רשימות</div><div class="value" id="statCounts">—</div><div class="sub" id="statItems"></div></div>
       </div>
+    </section>
+
+    <section>
+      <div class="section-head">
+        <h2>בודקים ל-Google Play <span class="dim" id="testersCount"></span></h2>
+        <span class="pill warn hidden" id="testersPill"></span>
+        <button class="small" id="testersOpenBtn" disabled>טוען…</button>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>שם</th><th>Gmail</th><th>מתי</th><th>מצב</th><th></th></tr></thead>
+          <tbody id="testersBody"><tr><td colspan="5" class="empty">טוען…</td></tr></tbody>
+        </table>
+      </div>
+      <div class="tools hidden" id="testersTools">
+        <button id="testersCopyBtn"></button>
+        <a class="link-btn" href="https://groups.google.com/g/shopping-list-testers-il/members" target="_blank" rel="noopener">2. פתיחת הקבוצה ←</a>
+        <button class="ghost" id="testersAddedBtn" disabled>3. הוספתי אותם ✓</button>
+      </div>
+      <p class="tool-note dim">מי שלחץ "אני רוצה לעזור" באפליקציה. מעתיקים את הכתובות, מדביקים בקבוצה ("הוספת חברים"), וחוזרים לסמן שהוספתם. אחרי הסימון מופיע אצלם באפליקציה כפתור ההתקנה.</p>
     </section>
 
     <section>

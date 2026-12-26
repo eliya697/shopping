@@ -15,6 +15,7 @@ const { createNotifier, pushRouter } = require("./notify");
 const { slidingWindow } = require("./rate-limit");
 const { startKeepAlive } = require("./keep-alive");
 const { startMailKeyCheck } = require("./mail");
+const { testersRouter } = require("./testers");
 
 const PORT = Number(process.env.PORT) || 3000;
 
@@ -175,6 +176,7 @@ async function requireAdmin(req, res, next) {
 app.use("/api/pair", pairingRouter());
 app.use("/api/auth", authRouter(sockets));
 app.use("/api/push", pushRouter(notifier));
+app.use("/api/testers", testersRouter());
 app.use("/api/admin", adminRouter(sockets, requireAdmin));
 
 app.use((err, _req, res, _next) => {

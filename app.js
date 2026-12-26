@@ -221,6 +221,9 @@
     // welcome
     "welcomeOverlay", "closeWelcomeBtn", "welcomeText", "registerPanel", "linkPanel", "welcomeNameInput",
     "registerBtn", "showLinkPanelBtn", "linkCodeInput", "linkDeviceBtn", "welcomeStatus", "skipWelcomeBtn",
+    // Google Play testers
+    "testerRow", "testerRowTitle", "testerRowSub", "testerCard", "testerIcon", "testerTitle", "testerText", "testerYesBtn", "testerNoBtn",
+    "testerOverlay", "closeTesterBtn", "testerForm", "testerEmailInput", "testerStatus", "testerSendBtn",
     "authBackBtn", "authInvite", "inviteTitle", "inviteText", "emailPanel", "forgotPanel", "emailSignupBtn", "emailLoginBtn",
     "authTabRegister", "authTabLogin", "emailForm", "authNameField", "authEmailInput", "authPasswordInput",
     "authPasswordHint", "forgotBtn", "forgotStepEmail", "forgotStepCode", "forgotNoMail", "forgotEmailInput",
@@ -2285,6 +2288,149 @@
     }
   }
 
+  /* ---------- Google Play testers ----------
+   * Google Play wants 12 people testing for 14 days before a new developer's app opens to
+   * everyone. While the owner is looking for them (a switch in admin.html), signed-in
+   * Android users get a card on the home screen: yes -> their Gmail address goes to the
+   * owner, who adds it to the testers' group -> the card comes back with the install link.
+   * "Not now" brings it back once, a few days later, and never again; a row in the profile
+   * stays for whoever changes their mind. Neither is shown on a phone where the Play
+   * version was already opened (it shares Chrome's storage).
+   */
+  const TESTER_KEY = "shoppingList.tester.v1"; // { playApp, asks, askedAt, links, linkAt }
+  const PLAY_APP_REFERRER = "android-app://io.github.eliya697.shopping";
+  const PLAY_TEST_URL = "https://play.google.com/apps/testing/io.github.eliya697.shopping";
+  const TESTER_ASK_AGAIN_MS = 4 * 24 * 60 * 60 * 1000;
+  const TESTER_LINK_AGAIN_MS = 20 * 60 * 60 * 1000;
+  const testerMemory = () => readJSON(TESTER_KEY, null) || {};
+  const rememberTester = (changes) => writeJSON(TESTER_KEY, { ...testerMemory(), ...changes });
+  const TESTER_CHECK_MS = 5 * 60 * 1000;
+  let testerCardMode = null; // "ask" | "link"
+  let testerInfo = null; // { open, state: "none" | "waiting" | "added", email? }
+  let testerCheckedAt = 0;
+
+  function notePlayApp() {
+    if (document.referrer.replace(/\/$/, "") === PLAY_APP_REFERRER) rememberTester({ playApp: true });
+  }
+
+  async function maybeInviteTester() {
+    if (!account || !BACKEND_URL || Native.isApp || !/Android/i.test(navigator.userAgent)) return;
+    const seen = testerMemory();
+    if (seen.playApp) return;
+    testerCheckedAt = Date.now();
+    const token = account.token;
+    let res;
+    try {
+      res = await backendFetch("/api/testers", { headers: { Authorization: "Bearer " + token } }, () => {});
+    } catch (e) {
+      return; // offline: next time
+    }
+    if (!res.ok || !account || account.token !== token) return;
+    testerInfo = res.body;
+    renderTesterRow();
+    if (res.body.state === "added") {
+      if ((seen.links || 0) >= 8 || Date.now() - (seen.linkAt || 0) < TESTER_LINK_AGAIN_MS) return;
+      showTesterCard("link", res.body.email);
+    } else if (res.body.state === "none" && res.body.open) {
+      if ((seen.asks || 0) >= 2 || Date.now() - (seen.askedAt || 0) < TESTER_ASK_AGAIN_MS) return;
+      showTesterCard("ask");
+    }
+  }
+
+  /* An installed app can stay in memory for days: look again when it comes back to the front. */
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && testerCheckedAt && Date.now() - testerCheckedAt > TESTER_CHECK_MS) maybeInviteTester();
+  });
+
+  function renderTesterRow() {
+    const state = testerInfo ? testerInfo.state : "none";
+    $.testerRow.classList.toggle("hidden", !testerInfo || (state === "none" && !testerInfo.open));
+    $.testerRowTitle.textContent = { added: "התקנה מ-Google Play", waiting: "נרשמתם לבדיקה ב-Google Play ✓" }[state] || "הצטרפות לבדיקה ב-Google Play";
+    $.testerRowSub.textContent = {
+      added: `אפשר להתקין עם ${testerInfo && testerInfo.email}`,
+      waiting: `נוסיף את ${testerInfo && testerInfo.email}. לחצו לתיקון הכתובת`,
+    }[state] || "עוזרים לנו להגיע לחנות";
+  }
+
+  function openTesterRow() {
+    if (testerInfo && testerInfo.state === "added") openExternalUrl(PLAY_TEST_URL);
+    else openTesterForm();
+  }
+
+  function showTesterCard(mode, email) {
+    testerCardMode = mode;
+    const link = mode === "link";
+    $.testerIcon.textContent = link ? "🎉" : "🚀";
+    $.testerTitle.textContent = link ? "אפשר להתקין מ-Google Play!" : "עוזרים לנו להגיע ל-Google Play?";
+    $.testerText.textContent = link
+      ? `פותחים עם ${email}, מאשרים את ההצטרפות ומתקינים. חשוב להשאיר מותקן 14 יום.`
+      : "מחפשים בודקים: מתקינים את האפליקציה מחנות Google Play ומשתמשים בה כרגיל 14 יום. בחינם.";
+    $.testerYesBtn.textContent = link ? "להתקנה" : "אני רוצה לעזור";
+    $.testerNoBtn.textContent = link ? "אחר כך" : "לא עכשיו";
+    $.testerCard.classList.remove("hidden");
+  }
+
+  /* The card was answered: it stays away for now (and for good after the second "not now"). */
+  function hideTesterCard() {
+    const seen = testerMemory();
+    if (testerCardMode === "link") rememberTester({ links: (seen.links || 0) + 1, linkAt: Date.now() });
+    else if (testerCardMode === "ask") rememberTester({ asks: (seen.asks || 0) + 1, askedAt: Date.now() });
+    testerCardMode = null;
+    $.testerCard.classList.add("hidden");
+  }
+
+  function setTesterStatus(text, isError) {
+    $.testerStatus.textContent = text;
+    $.testerStatus.classList.toggle("hidden", !text);
+    $.testerStatus.classList.toggle("error", !!isError);
+  }
+
+  function acceptTesterCard() {
+    if (testerCardMode === "link") {
+      openExternalUrl(PLAY_TEST_URL);
+      hideTesterCard();
+      return;
+    }
+    openTesterForm();
+  }
+
+  function openTesterForm() {
+    $.testerEmailInput.value = (testerInfo && testerInfo.email) || (account && (account.email || account.loginEmail)) || "";
+    setTesterStatus("");
+    openSheet($.testerOverlay);
+    if (!$.testerEmailInput.value) setTimeout(() => $.testerEmailInput.focus(), 60);
+  }
+
+  async function sendTester() {
+    if (!account) return;
+    const email = $.testerEmailInput.value.trim();
+    if (!EMAIL_RE.test(email)) return setTesterStatus("הזינו כתובת Gmail תקינה", true);
+    $.testerSendBtn.disabled = true;
+    setTesterStatus("שולחים…");
+    try {
+      const res = await backendFetch("/api/testers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + account.token },
+        body: JSON.stringify({ email }),
+      }, (text) => setTesterStatus(text));
+      if (!res.ok) {
+        setTesterStatus(res.body.code === "TESTERS_CLOSED" ? "תודה! כבר יש לנו מספיק בודקים."
+          : res.body.code === "INVALID_EMAIL" ? "הזינו כתובת Gmail תקינה" : authErrorText(res), true);
+        return;
+      }
+      closeSheet($.testerOverlay);
+      testerInfo = { ...testerInfo, state: res.body.state, email };
+      renderTesterRow();
+      testerCardMode = null; // said yes: nothing to count
+      $.testerCard.classList.add("hidden");
+      toast({ text: "תודה! נוסיף אתכם, וכפתור ההתקנה יופיע כאן במסך הבית.", icon: "🙏", ms: 6000 });
+    } catch (e) {
+      setTesterStatus(unreachableText(e), true);
+    } finally {
+      $.testerSendBtn.disabled = false;
+    }
+  }
+
   /* ---------- Delete the account (shared lists pass to another member) ---------- */
   function deleteOwnAccount() {
     if (!account) return;
@@ -3085,6 +3231,10 @@ ${url}`;
     listInfo = null;
     syncStatus = "offline";
     pendingCount = 0;
+    testerCardMode = null;
+    testerInfo = null;
+    $.testerCard.classList.add("hidden");
+    renderTesterRow();
     renderRole();
     saveItems(); // now writes to the local-only key
     render();
@@ -4328,6 +4478,15 @@ ${url}`;
   $.addPasswordBtn.addEventListener("click", openAddEmail);
   $.changePasswordBtn.addEventListener("click", openChangePassword);
   wireSheet($.passwordOverlay, $.closePasswordBtn);
+  wireSheet($.testerOverlay, $.closeTesterBtn);
+  $.testerYesBtn.addEventListener("click", acceptTesterCard);
+  $.testerNoBtn.addEventListener("click", () => {
+    const asked = testerCardMode === "ask";
+    hideTesterCard();
+    if (asked) showToast("אפשר להצטרף בכל רגע דרך ״פרופיל״", 4000);
+  });
+  $.testerRow.addEventListener("click", openTesterRow);
+  $.testerForm.addEventListener("submit", (e) => { e.preventDefault(); sendTester(); });
   $.passwordForm.addEventListener("submit", (e) => {
     e.preventDefault();
     changePassword();
@@ -4476,11 +4635,13 @@ ${url}`;
     } else if (lastView && lastView.view === "lists" && Date.now() - lastView.at < LAST_VIEW_TTL_MS && !hasInvite && !pendingPair) openShop();
     else renderHome();
 
+    notePlayApp();
     // The Android app ships its files inside the APK; updates come from the store, not a service worker.
     if (window.PWAUpdate && !Native.isApp) window.PWAUpdate.register("sw.js");
     if (account) {
       requestPersistentStorage();
       maybeHintIosHomeScreen();
+      maybeInviteTester(); // only accounts that were here before this visit, never someone who just signed up
     }
 
     booted = true;
