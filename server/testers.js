@@ -9,6 +9,7 @@
  *
  *   GET  /api/testers           Bearer token  -> { open, state, email? }
  *   POST /api/testers { email } Bearer token  -> { state: "waiting" | "added" }
+ *   POST /api/testers/opened    Bearer token  -> { ok }   the Google Play version was opened
  *
  * state: "none", "waiting" (said yes) or "added" (the owner put them in the group).
  * The invitation is off until the owner turns it on in admin.html; turning it off only
@@ -64,6 +65,12 @@ function testersRouter() {
     const request = await store.saveTesterRequest(req.user.userId, email);
     console.log(`[testers] account ${req.user.userId} volunteered`);
     res.status(201).json({ state: stateOf(request) });
+  });
+
+  /* Lets the owner see who really installed it (Google shows only a number). */
+  router.post("/opened", async (req, res) => {
+    await store.noteTesterOpened(req.user.userId);
+    res.json({ ok: true });
   });
 
   return router;

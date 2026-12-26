@@ -122,14 +122,17 @@ const SCHEMA = [
   "CREATE INDEX IF NOT EXISTS idx_ai_reports_user ON ai_reports(user_id)",
   /*
    * People who offered to test the app on Google Play (see testers.js): the address of
-   * their Google account, and when the owner added it to the testers' group. Deleted with
-   * the account, by the owner, and after 180 days.
+   * their Google account, when the owner added it to the testers' group, and when they first
+   * and last opened the version installed from Google Play. Deleted with the account, by the
+   * owner, and after 180 days.
    */
   `CREATE TABLE IF NOT EXISTS tester_requests (
     user_id     TEXT PRIMARY KEY,
     email       TEXT NOT NULL,
     created_at  INTEGER NOT NULL,
-    added_at    INTEGER
+    added_at    INTEGER,
+    installed_at INTEGER,
+    opened_at   INTEGER
   )`,
   /* Switches the owner sets from admin.html. */
   `CREATE TABLE IF NOT EXISTS app_settings (
@@ -148,6 +151,7 @@ async function migrate() {
   const listCols = await columnsOf("lists");
   const itemCols = await columnsOf("items");
   const userCols = await columnsOf("users");
+  const testerCols = await columnsOf("tester_requests");
   const steps = [];
   if (!listCols.has("name")) steps.push("ALTER TABLE lists ADD COLUMN name TEXT");
   if (!listCols.has("share_code")) steps.push("ALTER TABLE lists ADD COLUMN share_code TEXT");
@@ -167,6 +171,8 @@ async function migrate() {
   // never grants a role — that's `email`); password_hash is scrypt (see auth.js).
   if (!userCols.has("login_email")) steps.push("ALTER TABLE users ADD COLUMN login_email TEXT");
   if (!userCols.has("password_hash")) steps.push("ALTER TABLE users ADD COLUMN password_hash TEXT");
+  if (!testerCols.has("installed_at")) steps.push("ALTER TABLE tester_requests ADD COLUMN installed_at INTEGER");
+  if (!testerCols.has("opened_at")) steps.push("ALTER TABLE tester_requests ADD COLUMN opened_at INTEGER");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_google_sub ON users(google_sub)");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_login_email ON users(login_email)");
   steps.push("CREATE UNIQUE INDEX IF NOT EXISTS idx_lists_share_code ON lists(share_code)");
@@ -876,7 +882,14 @@ const deleteAiReport = async (reportId) => (await run("DELETE FROM ai_reports WH
 const purgeOldAiReports = (olderThanMs) => run("DELETE FROM ai_reports WHERE created_at < ?", [Date.now() - olderThanMs]);
 
 /* ---------- Google Play test volunteers ---------- */
-const testerRow = (r) => ({ userId: r.user_id, email: r.email, createdAt: r.created_at, addedAt: r.added_at || null });
+const testerRow = (r) => ({
+  userId: r.user_id,
+  email: r.email,
+  createdAt: r.created_at,
+  addedAt: r.added_at || null,
+  installedAt: r.installed_at || null, // first and last time they opened the Google Play version
+  openedAt: r.opened_at || null,
+});
 
 async function getTesterRequest(userId) {
   const row = await get("SELECT * FROM tester_requests WHERE user_id = ?", [userId]);
@@ -910,6 +923,12 @@ async function markTestersAdded(userIds) {
     q("UPDATE tester_requests SET added_at = ? WHERE user_id = ? AND added_at IS NULL", [now, id])));
   return results.reduce((sum, r) => sum + r.rowsAffected, 0);
 }
+
+/* A volunteer opened the version installed from Google Play. Nothing is kept about anyone else. */
+const noteTesterOpened = (userId) => {
+  const now = Date.now();
+  return run("UPDATE tester_requests SET installed_at = COALESCE(installed_at, ?), opened_at = ? WHERE user_id = ?", [now, now, userId]);
+};
 
 const deleteTesterRequest = async (userId) => (await run("DELETE FROM tester_requests WHERE user_id = ?", [userId])) > 0;
 const purgeOldTesterRequests = (olderThanMs) => run("DELETE FROM tester_requests WHERE created_at < ?", [Date.now() - olderThanMs]);
@@ -1028,6 +1047,7 @@ module.exports = {
   saveTesterRequest,
   listTesterRequests,
   markTestersAdded,
+  noteTesterOpened,
   deleteTesterRequest,
   purgeOldTesterRequests,
   getSetting,

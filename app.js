@@ -2305,12 +2305,26 @@
   const testerMemory = () => readJSON(TESTER_KEY, null) || {};
   const rememberTester = (changes) => writeJSON(TESTER_KEY, { ...testerMemory(), ...changes });
   const TESTER_CHECK_MS = 5 * 60 * 1000;
+  const PLAY_OPEN_EVERY_MS = 60 * 60 * 1000;
   let testerCardMode = null; // "ask" | "link"
   let testerInfo = null; // { open, state: "none" | "waiting" | "added", email? }
   let testerCheckedAt = 0;
 
-  function notePlayApp() {
-    if (document.referrer.replace(/\/$/, "") === PLAY_APP_REFERRER) rememberTester({ playApp: true });
+  const inPlayApp = document.referrer.replace(/\/$/, "") === PLAY_APP_REFERRER;
+  let playOpenSentAt = 0;
+
+  /* Running as the version installed from Google Play: tell the server, so the owner sees which volunteers installed it. */
+  async function notePlayApp() {
+    if (!inPlayApp) return;
+    rememberTester({ playApp: true });
+    if (!account || !BACKEND_URL || Date.now() - playOpenSentAt < PLAY_OPEN_EVERY_MS) return;
+    playOpenSentAt = Date.now();
+    try {
+      const res = await backendFetch("/api/testers/opened", { method: "POST", headers: { Authorization: "Bearer " + account.token } }, () => {});
+      if (!res.ok) playOpenSentAt = 0;
+    } catch (e) {
+      playOpenSentAt = 0; // offline: when it's opened again
+    }
   }
 
   async function maybeInviteTester() {
@@ -2339,6 +2353,7 @@
 
   /* An installed app can stay in memory for days: look again when it comes back to the front. */
   document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") notePlayApp();
     if (document.visibilityState === "visible" && testerCheckedAt && Date.now() - testerCheckedAt > TESTER_CHECK_MS) maybeInviteTester();
   });
 
@@ -4152,6 +4167,7 @@ ${url}`;
     requestPersistentStorage();
     processPendingJoin(); // an invite opened before signing in (runs now if online, else on connect)
     suggestNotifications(2500);
+    notePlayApp();
   }
 
   /* Queue every item on screen for upload to `listId` (a new account taking over the device's list). */

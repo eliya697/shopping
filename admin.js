@@ -401,16 +401,18 @@
     } catch (err) {
       if (err.status !== 404) throw err;
       // The site updated before the server did (Render deploys a few minutes later).
-      $("testersBody").replaceChildren(el("tr", {}, el("td", { colSpan: 5, className: "empty" }, "השרת עוד לא עודכן לגרסה עם בודקים")));
+      $("testersBody").replaceChildren(el("tr", {}, el("td", { colSpan: 6, className: "empty" }, "השרת עוד לא עודכן לגרסה עם בודקים")));
       return;
     }
     renderTesters();
   }
 
-  const waitingTesters = () => testers.filter((t) => !t.addedAt);
+  const TESTERS_NEEDED = 12; // Google's rule for a new developer account: 12 testers for 14 days
+  const waitingTesters = () => testers.filter((t) => !t.addedAt && !t.installedAt); // installed = already in the group
+  const testerState = (t) => (t.installedAt ? ["pill ok", "התקין ✓"] : t.addedAt ? ["pill warn", "נוסף, עוד לא התקין"] : ["pill bad", "מחכה להוספה"]);
 
   function renderTesters() {
-    $("testersCount").textContent = `(${numberFmt.format(testers.length)})`;
+    $("testersCount").textContent = `· נרשמו ${testers.length} · התקינו ${testers.filter((t) => t.installedAt).length} מתוך ${TESTERS_NEEDED}`;
     $("testersPill").className = testersOpen ? "pill ok" : "pill warn";
     $("testersPill").textContent = testersOpen ? "ההזמנה מופיעה באפליקציה" : "ההזמנה כבויה";
     const toggle = $("testersOpenBtn");
@@ -426,7 +428,7 @@
     const body = $("testersBody");
     body.replaceChildren();
     if (!testers.length) {
-      body.append(el("tr", {}, el("td", { colSpan: 5, className: "empty" },
+      body.append(el("tr", {}, el("td", { colSpan: 6, className: "empty" },
         testersOpen ? "עוד אף אחד לא הצטרף" : "ההזמנה כבויה. מפעילים אותה בכפתור למעלה")));
       return;
     }
@@ -436,7 +438,8 @@
         el("td", {}, t.username || el("span", { className: "dim" }, "—")),
         el("td", {}, el("span", { className: "mono id", title: "לחצו להעתקה", onclick: () => copy(t.email) }, t.email)),
         el("td", { title: dateFmt.format(t.createdAt) }, formatRelative(t.createdAt)),
-        el("td", {}, el("span", { className: t.addedAt ? "pill ok" : "pill warn" }, t.addedAt ? "נוסף לקבוצה" : "מחכה להוספה")),
+        el("td", { title: t.installedAt ? "פתח לראשונה: " + dateFmt.format(t.installedAt) : "" }, el("span", { className: testerState(t)[0] }, testerState(t)[1])),
+        el("td", { title: t.openedAt ? dateFmt.format(t.openedAt) : "" }, formatRelative(t.openedAt)),
         el("td", { className: "actions" }, remove)));
     }
   }

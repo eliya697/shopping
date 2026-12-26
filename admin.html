@@ -66,7 +66,7 @@
   .stat .sub { font-size: 12.5px; color: var(--text-dim); margin-top: 2px; }
   /* "59.6 MB" must not be reordered to "MB 59.6" inside the RTL page. */
   .stat .value, .stat .sub { unicode-bidi: plaintext; text-align: right; }
-  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
+  .pill { display: inline-flex; align-items: center; white-space: nowrap; gap: 6px; font-size: 13px; font-weight: 600; padding: 2px 10px; border-radius: 999px; }
   .pill::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
   .pill.ok { color: var(--accent); background: var(--accent-soft); }
   .pill.warn { color: var(--warn); background: var(--warn-soft); }
@@ -148,8 +148,8 @@
       </div>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>שם</th><th>Gmail</th><th>מתי</th><th>מצב</th><th></th></tr></thead>
-          <tbody id="testersBody"><tr><td colspan="5" class="empty">טוען…</td></tr></tbody>
+          <thead><tr><th>שם</th><th>Gmail</th><th>מתי</th><th>מצב</th><th>פתח לאחרונה</th><th></th></tr></thead>
+          <tbody id="testersBody"><tr><td colspan="6" class="empty">טוען…</td></tr></tbody>
         </table>
       </div>
       <div class="tools hidden" id="testersTools">
@@ -157,7 +157,7 @@
         <a class="link-btn" href="https://groups.google.com/g/shopping-list-testers-il/members" target="_blank" rel="noopener">2. פתיחת הקבוצה ←</a>
         <button class="ghost" id="testersAddedBtn" disabled>3. הוספתי אותם ✓</button>
       </div>
-      <p class="tool-note dim">מי שלחץ "אני רוצה לעזור" באפליקציה. מעתיקים את הכתובות, מדביקים בקבוצה ("הוספת חברים"), וחוזרים לסמן שהוספתם. אחרי הסימון מופיע אצלם באפליקציה כפתור ההתקנה.</p>
+      <p class="tool-note dim">מי שלחץ "אני רוצה לעזור" באפליקציה. מעתיקים את הכתובות, מדביקים בקבוצה ("הוספת חברים"), וחוזרים לסמן שהוספתם. אחרי הסימון מופיע אצלם באפליקציה כפתור ההתקנה. "התקין" מופיע אחרי שפתחו את האפליקציה שהותקנה מ-Google Play. מחיקה של האפליקציה לא נראית כאן, רק שהם הפסיקו לפתוח.</p>
     </section>
 
     <section>

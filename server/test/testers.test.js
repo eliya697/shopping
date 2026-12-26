@@ -64,6 +64,21 @@ const join = (p, email) => json("/api/testers", { method: "POST", headers: p ? b
   assert.equal((await status(dana)).body.state, "added");
   assert.equal((await status(noa)).body.state, "waiting");
 
+  // Opening the Google Play version shows up for volunteers, and records nothing about others.
+  const opened = (p) => json("/api/testers/opened", { method: "POST", headers: p ? bearer(p.token) : {} });
+  assert.equal((await opened()).status, 401);
+  assert.equal((await rowOf(dana)).installedAt, null);
+  assert.equal((await opened(dana)).status, 200);
+  const first = await rowOf(dana);
+  assert(first.installedAt > 0 && first.openedAt === first.installedAt);
+  await new Promise((r) => setTimeout(r, 15));
+  await opened(dana);
+  const second = await rowOf(dana);
+  assert.equal(second.installedAt, first.installedAt, "the first time stays");
+  assert(second.openedAt > first.openedAt, "the last time moves");
+  assert.equal((await opened(avi)).status, 200);
+  assert.equal(await rowOf(avi), undefined);
+
   // The same address keeps its state; a corrected one waits again. Still one row per account.
   assert.equal((await join(dana, "dana@gmail.com")).body.state, "added");
   assert.equal((await join(dana, "dana2@gmail.com")).body.state, "waiting");
