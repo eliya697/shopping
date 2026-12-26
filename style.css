@@ -1807,6 +1807,9 @@ html.is-scrolling .btn-premium { animation-play-state: paused; }
 
 /* ---------- Touch: no double-tap zoom delay, comfortable hit areas ---------- */
 button, a, label.row, input, .item-main { touch-action: manipulation; }
+/* As an installed app the page scrolls but never zooms (the browser combines this with each
+   element's own touch-action, so it covers everything on screen). */
+html.as-app { touch-action: pan-x pan-y; }
 /* The V circle stays 28px visually, but the finger target is 48px. */
 .check-circle::before { content: ""; position: absolute; inset: -10px; border-radius: 50%; }
 .qty-pill { min-height: 32px; }

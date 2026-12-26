@@ -4683,6 +4683,12 @@ ${url}`;
    * even in a normal tab; Firefox would show a prompt, so only in the installed app.
    */
   const isStandalone = () => !!(window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  /*
+   * Installed (home screen or Google Play): no pinch or double-tap zoom, like any other
+   * app (.as-app in style.css). On the website zooming stays, for whoever needs it.
+   */
+  if (isStandalone() || inPlayApp || Native.isApp) document.documentElement.classList.add("as-app");
+
   function requestPersistentStorage() {
     if (Native.isApp || !navigator.storage || !navigator.storage.persist) return;
     if (/Firefox\//.test(navigator.userAgent) && !isStandalone()) return;
