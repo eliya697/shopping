@@ -16,6 +16,8 @@
 const crypto = require("crypto");
 const express = require("express");
 const store = require("./db");
+const { clientIp } = require("./rate-limit");
+const { securityLog } = require("./security-log");
 
 const CODE_TTL_MS = 5 * 60 * 1000;
 const FAIL_WINDOW_MS = 10 * 60 * 1000;
@@ -56,8 +58,10 @@ function tooManyFailures(ip) {
 }
 function recordFailure(ip) {
   const now = Date.now();
-  failsByIp.set(ip, [...(failsByIp.get(ip) || []), now]);
+  const fails = [...(failsByIp.get(ip) || []), now];
+  failsByIp.set(ip, fails);
   globalFails.push(now);
+  if (fails.length === MAX_FAILS_PER_IP) securityLog("limit reached: wrong device codes", ip);
 }
 
 function pairingRouter() {
@@ -84,7 +88,7 @@ function pairingRouter() {
   });
 
   router.post("/redeem", async (req, res) => {
-    const ip = req.ip;
+    const ip = clientIp(req);
     if (tooManyFailures(ip)) return res.status(429).json({ error: "too many attempts, try later", code: "RATE_LIMITED" });
 
     const code = String((req.body && req.body.code) || "").replace(/\D/g, "");

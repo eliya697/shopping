@@ -421,11 +421,18 @@ const saveResetCode = (email, codeHash, expiresAt) => run(
   `INSERT INTO password_resets (email, code_hash, expires_at, attempts) VALUES (?, ?, ?, 0)
    ON CONFLICT(email) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, attempts = 0`,
   [normalizeLoginEmail(email), codeHash, expiresAt]);
-async function getResetCode(email) {
-  const r = await get("SELECT code_hash, expires_at, attempts FROM password_resets WHERE email = ?", [normalizeLoginEmail(email)]);
-  return r ? { codeHash: r.code_hash, expiresAt: Number(r.expires_at), attempts: Number(r.attempts) } : null;
+/*
+ * Uses up one of the live code's tries and returns the code's hash; null when there is no
+ * code, it expired, or its tries are gone. One statement, so guesses that arrive together
+ * can't share a try.
+ */
+async function takeResetTry(email, maxTries) {
+  const r = await get(
+    `UPDATE password_resets SET attempts = attempts + 1
+      WHERE email = ? AND attempts < ? AND expires_at > ? RETURNING code_hash`,
+    [normalizeLoginEmail(email), maxTries, Date.now()]);
+  return r ? r.code_hash : null;
 }
-const bumpResetAttempts = (email) => run("UPDATE password_resets SET attempts = attempts + 1 WHERE email = ?", [normalizeLoginEmail(email)]);
 const deleteResetCode = (email) => run("DELETE FROM password_resets WHERE email = ?", [normalizeLoginEmail(email)]);
 
 /*
@@ -997,8 +1004,7 @@ module.exports = {
   getPasswordHash,
   getAccountInfo,
   saveResetCode,
-  getResetCode,
-  bumpResetAttempts,
+  takeResetTry,
   deleteResetCode,
   deleteAccount,
   setListOwner,

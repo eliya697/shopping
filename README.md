@@ -200,6 +200,12 @@ A device that already has items never loses them to an empty server answer. If t
 
 `admin.html` isn't linked from the app. Log in with the admin email and `ADMIN_SECRET_KEY`. You get a 12-hour HMAC-signed session token, stored in `localStorage` and sent as `Authorization: Bearer …`. Failed logins are limited to 5 per 15 minutes per IP.
 
+#### Limits and the security log
+
+Sign-ups, sign-ins, reset codes, device codes, invite lookups and admin logins are limited per visitor (`server/rate-limit.js`). On Render `req.ip` is a proxy address shared by many visitors, so the visitor's address comes from Cloudflare's `CF-Connecting-IP`, through `clientIp()`: use that, never `req.ip`. Where only failures count, a try is counted before it is checked and taken back afterwards, so guesses sent all at once are limited too.
+
+Wrong passwords, limits reached and admin sign-ins are written to the server log (Render → Logs, search `[security]`). A source is shown as a short tag that changes on every restart; addresses and emails are never logged, as the privacy policy promises.
+
 #### Roles (RBAC)
 
 There are two roles: `owner` (בעלים) and `user` (חבר). An account is the owner only when its **verified** email equals `ADMIN_EMAIL` (default `eliyamistriel1234@gmail.com`). Accounts are name-only, with no passwords, so an email is never accepted from user input alone. It is stored on an account only by `POST /api/admin/claim-owner`, which also requires `ADMIN_SECRET_KEY`. Emails are compared trimmed and case-insensitively everywhere. Every user object the server returns carries `role` and `isAdmin`, but never the email.

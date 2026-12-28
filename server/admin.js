@@ -26,7 +26,8 @@ const express = require("express");
 const store = require("./db");
 const roles = require("./roles");
 const testers = require("./testers");
-const { slidingWindow } = require("./rate-limit");
+const { slidingWindow, clientIp } = require("./rate-limit");
+const { securityLog } = require("./security-log");
 
 const MIN_KEY_LENGTH = 16;
 // ADMIN_SECRET_KEY is the documented name; the others are accepted (with a warning) to survive typos.
@@ -69,7 +70,7 @@ const ABANDONED_AGE_MS = 90 * 24 * 60 * 60 * 1000;
 const ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 /* Login brute-force guard: max failed attempts per IP per window (sliding). */
-const loginFails = slidingWindow({ limit: 5, windowMs: 15 * 60 * 1000 });
+const loginFails = slidingWindow({ limit: 5, windowMs: 15 * 60 * 1000, name: "failed admin sign-ins" });
 
 /* Constant-time comparison of two arbitrary strings. */
 function safeEqual(a, b) {
@@ -107,7 +108,10 @@ const handle = (fn) => async (req, res) => {
 
 /* Shared brute-force guard for every endpoint that checks ADMIN_SECRET_KEY. */
 const loginBlocked = (ip) => loginFails.blocked(ip);
-const recordLoginFailure = (ip) => loginFails.hit(ip);
+function recordLoginFailure(ip) {
+  loginFails.hit(ip);
+  securityLog("failed admin sign-in", ip);
+}
 /* Both compared every time, so timing doesn't reveal which one was wrong. */
 function credentialsOk(body) {
   const emailOk = safeEqual(roles.normalizeEmail(body?.email), ADMIN_EMAIL);
@@ -141,12 +145,14 @@ function adminRouter(sockets, requireAdmin) {
   });
 
   router.post("/login", (req, res) => {
-    if (loginBlocked(req.ip)) return res.status(429).json({ error: "too many attempts, try again later" });
+    const ip = clientIp(req);
+    if (loginBlocked(ip)) return res.status(429).json({ error: "too many attempts, try again later" });
     if (!credentialsOk(req.body)) {
-      recordLoginFailure(req.ip);
+      recordLoginFailure(ip);
       return res.status(401).json({ error: "invalid credentials" });
     }
-    loginFails.reset(req.ip);
+    loginFails.reset(ip);
+    securityLog("admin signed in with the secret key", ip);
     res.json(issueToken());
   });
 
@@ -163,15 +169,18 @@ function adminRouter(sockets, requireAdmin) {
    * The device keeps its token, which from now on signs in as the owner account.
    */
   router.post("/claim-owner", handle(async (req, res) => {
-    if (loginBlocked(req.ip)) return res.status(429).json({ error: "too many attempts, try again later" });
+    const ip = clientIp(req);
     const token = (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
     const user = token ? await store.findUserByToken(token) : null;
     if (!user) return res.status(401).json({ error: "sign in to the app first", code: "INVALID_TOKEN" });
+    // Checked after the last await, right before the key: guesses sent together are all counted.
+    if (loginBlocked(ip)) return res.status(429).json({ error: "too many attempts, try again later" });
     if (!credentialsOk(req.body)) {
-      recordLoginFailure(req.ip);
+      recordLoginFailure(ip);
       return res.status(401).json({ error: "invalid credentials" });
     }
-    loginFails.reset(req.ip);
+    loginFails.reset(ip);
+    securityLog("owner proved with the secret key", ip, `for account ${user.userId}`);
 
     const existing = await store.findUserByEmail(ADMIN_EMAIL);
     if (existing && existing.userId !== user.userId) {

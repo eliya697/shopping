@@ -22,7 +22,7 @@ const ERR_TOO_MANY_LISTS = "too many lists";
  * runaway script hits it. The answer is retryable: a real client's queued changes wait
  * for the next try instead of being dropped.
  */
-const eventLimit = slidingWindow({ limit: 600, windowMs: 10 * 1000 });
+const eventLimit = slidingWindow({ limit: 600, windowMs: 10 * 1000, name: "changes from one account" });
 
 /* Brute-force guard for invite codes: max failed attempts per user per window. */
 const JOIN_FAILS_MAX = 10;

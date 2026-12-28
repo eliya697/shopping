@@ -37,7 +37,9 @@
  * and never grants anything.
  *
  * Passwords: scrypt (N=16384, r=8, p=1, 16-byte salt). Failed sign-ins are rate-limited
- * per IP and per email; reset codes are single use, 15 minutes, 5 tries.
+ * per IP and per email; reset codes are single use, 15 minutes, 5 tries. Every try is
+ * counted before it is checked and taken back if it wasn't a failure, so guesses sent all
+ * at once are limited like guesses sent one by one (rate-limit.js).
  */
 
 const crypto = require("crypto");
@@ -46,7 +48,8 @@ const express = require("express");
 const { OAuth2Client } = require("google-auth-library");
 const store = require("./db");
 const roles = require("./roles");
-const { slidingWindow } = require("./rate-limit");
+const { slidingWindow, clientIp } = require("./rate-limit");
+const { securityLog } = require("./security-log");
 const { createMailer, resetCodeEmail } = require("./mail");
 
 const clientId = () => (process.env.GOOGLE_CLIENT_ID || "").trim();
@@ -103,14 +106,16 @@ const hashCode = (email, code) => crypto.createHash("sha256").update(`${email}:$
 const sameHex = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
 
 /* ---------- Rate limits (per server instance) ---------- */
-const googleLimit = slidingWindow({ limit: 30, windowMs: 15 * 60 * 1000 }); // per IP: each one costs a key fetch
-const registerLimit = slidingWindow({ limit: 10, windowMs: 60 * 60 * 1000 }); // per IP
-const loginIpFails = slidingWindow({ limit: 20, windowMs: 15 * 60 * 1000 });
-const loginEmailFails = slidingWindow({ limit: 8, windowMs: 15 * 60 * 1000 });
-const forgotIpLimit = slidingWindow({ limit: 10, windowMs: 60 * 60 * 1000 });
-const forgotEmailLimit = slidingWindow({ limit: 3, windowMs: 60 * 60 * 1000 });
-const resetIpFails = slidingWindow({ limit: 20, windowMs: 15 * 60 * 1000 });
-const changeFails = slidingWindow({ limit: 8, windowMs: 15 * 60 * 1000 }); // per account
+const googleLimit = slidingWindow({ limit: 30, windowMs: 15 * 60 * 1000, name: "Google sign-ins" }); // per IP: each one costs a key fetch
+const registerLimit = slidingWindow({ limit: 10, windowMs: 60 * 60 * 1000, name: "email sign-ups" }); // per IP: accounts made
+// Per IP, whatever the outcome: EMAIL_TAKEN tells whether an email has an account, so nobody may ask about thousands.
+const registerTries = slidingWindow({ limit: 30, windowMs: 60 * 60 * 1000, name: "email sign-up tries" });
+const loginIpFails = slidingWindow({ limit: 20, windowMs: 15 * 60 * 1000, name: "wrong passwords from one address" });
+const loginEmailFails = slidingWindow({ limit: 8, windowMs: 15 * 60 * 1000, name: "wrong passwords for one email" });
+const forgotIpLimit = slidingWindow({ limit: 10, windowMs: 60 * 60 * 1000, name: "password reset emails from one address" });
+const forgotEmailLimit = slidingWindow({ limit: 3, windowMs: 60 * 60 * 1000, name: "password reset emails to one email" });
+const resetIpFails = slidingWindow({ limit: 20, windowMs: 15 * 60 * 1000, name: "wrong password reset codes" });
+const changeFails = slidingWindow({ limit: 8, windowMs: 15 * 60 * 1000, name: "wrong current password" }); // per account
 
 const bearer = (req) => (req.get("authorization") || "").replace(/^Bearer\s+/i, "");
 const nameFrom = (p) => String(p.given_name || p.name || (p.email || "").split("@")[0] || "משתמש").trim().slice(0, 30);
@@ -236,7 +241,7 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
   /* ---------- Google ---------- */
   router.post("/google", async (req, res) => {
     if (!clientId()) return fail(res, 501, "GOOGLE_DISABLED", "Google sign-in is not configured");
-    if (googleLimit.hit(req.ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
+    if (googleLimit.hit(clientIp(req))) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
     const credential = typeof req.body?.credential === "string" ? req.body.credential : "";
     if (!credential || credential.length > 4096) return res.status(400).json({ error: "credential is required" });
 
@@ -270,7 +275,8 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
 
   /* ---------- Email + password ---------- */
   router.post("/register", async (req, res) => {
-    if (registerLimit.blocked(req.ip)) return fail(res, 429, "RATE_LIMITED", "too many accounts, try later");
+    const ip = clientIp(req);
+    if (registerLimit.blocked(ip)) return fail(res, 429, "RATE_LIMITED", "too many accounts, try later");
     const email = cleanEmail(req.body?.email);
     if (!email) return fail(res, 400, "INVALID_EMAIL", "a valid email is required");
     const password = req.body?.password;
@@ -278,44 +284,63 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
     if (problem) return fail(res, 400, problem);
     const name = typeof req.body?.name === "string" ? req.body.name.trim().slice(0, 30) : "";
 
-    const token = bearer(req);
-    const current = token ? await store.findUserByToken(token) : null;
-    const currentInfo = current ? await store.getAccountInfo(current.userId) : null;
-    if (await store.emailInUse(email, current ? current.userId : "")) return fail(res, 409, "EMAIL_TAKEN", "this email already has an account");
-    registerLimit.hit(req.ip); // counts sign-ups that get this far (each one costs a password hash and a write)
-    const passwordHash = await hashPassword(password);
+    if (registerTries.hit(ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
+    registerLimit.hit(ip);
+    let signedUp = false;
+    try {
+      const token = bearer(req);
+      const current = token ? await store.findUserByToken(token) : null;
+      const currentInfo = current ? await store.getAccountInfo(current.userId) : null;
+      if (await store.emailInUse(email, current ? current.userId : "")) return fail(res, 409, "EMAIL_TAKEN", "this email already has an account");
+      const passwordHash = await hashPassword(password);
 
-    // The device's account has no email sign-in yet (a guest, or a Google account adding a
-    // password): it gets this one, keeping its lists and its token.
-    if (current && currentInfo && !currentInfo.loginEmail) {
-      if (!(await store.setPasswordLogin(current.userId, email, passwordHash))) return fail(res, 409, "EMAIL_TAKEN");
-      console.log(`[auth] account ${current.userId} added an email sign-in`);
-      return res.json(await sessionAnswer(await store.findUserById(current.userId), token, { upgraded: true }));
-    }
+      // The device's account has no email sign-in yet (a guest, or a Google account adding a
+      // password): it gets this one, keeping its lists and its token.
+      if (current && currentInfo && !currentInfo.loginEmail) {
+        if (!(await store.setPasswordLogin(current.userId, email, passwordHash))) return fail(res, 409, "EMAIL_TAKEN");
+        signedUp = true;
+        console.log(`[auth] account ${current.userId} added an email sign-in`);
+        return res.json(await sessionAnswer(await store.findUserById(current.userId), token, { upgraded: true }));
+      }
 
-    if (!name) return fail(res, 400, "NAME_REQUIRED", "name is required");
-    const made = await store.createUser(name);
-    if (!(await store.setPasswordLogin(made.user.userId, email, passwordHash))) {
-      await store.deleteAccount(made.user.userId); // someone registered the same email a moment earlier
-      return fail(res, 409, "EMAIL_TAKEN");
+      if (!name) return fail(res, 400, "NAME_REQUIRED", "name is required");
+      const made = await store.createUser(name);
+      if (!(await store.setPasswordLogin(made.user.userId, email, passwordHash))) {
+        await store.deleteAccount(made.user.userId); // someone registered the same email a moment earlier
+        return fail(res, 409, "EMAIL_TAKEN");
+      }
+      signedUp = true;
+      console.log(`[auth] new account ${made.user.userId} (email)`);
+      res.status(201).json(await sessionAnswer(made.user, made.token, { created: true, listId: made.listId }));
+    } finally {
+      if (!signedUp) registerLimit.undo(ip); // no account was made: only registerTries counts it
     }
-    console.log(`[auth] new account ${made.user.userId} (email)`);
-    res.status(201).json(await sessionAnswer(made.user, made.token, { created: true, listId: made.listId }));
   });
 
   router.post("/login", async (req, res) => {
-    if (loginIpFails.blocked(req.ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
+    const ip = clientIp(req);
+    if (loginIpFails.blocked(ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
     const email = cleanEmail(req.body?.email);
     const password = typeof req.body?.password === "string" ? req.body.password : "";
     if (email && loginEmailFails.blocked(email)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
 
-    const found = email && password && password.length <= MAX_PASSWORD ? await store.findPasswordAccount(email) : null;
-    const ok = await verifyPassword(password || "-", found && found.passwordHash ? found.passwordHash : await getDummyHash());
+    loginIpFails.hit(ip);
+    if (email) loginEmailFails.hit(email);
+    let found = null;
+    let ok = false;
+    try {
+      found = email && password && password.length <= MAX_PASSWORD ? await store.findPasswordAccount(email) : null;
+      ok = await verifyPassword(password || "-", found && found.passwordHash ? found.passwordHash : await getDummyHash());
+    } catch (err) { // the database didn't answer: not a wrong password
+      loginIpFails.undo(ip);
+      if (email) loginEmailFails.undo(email);
+      throw err;
+    }
     if (!found || !ok) {
-      loginIpFails.hit(req.ip);
-      if (email) loginEmailFails.hit(email);
+      securityLog("wrong password", ip, found ? `for account ${found.user.userId}` : "for an email without an account");
       return fail(res, 401, "INVALID_CREDENTIALS", "wrong email or password");
     }
+    loginIpFails.undo(ip);
     loginEmailFails.reset(email);
 
     const { deviceToken, merged } = await enterAccount(sockets, bearer(req), found.user.userId);
@@ -327,7 +352,7 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
   /* Always the same answer for an email with or without an account (no way to probe who has one). */
   router.post("/password/forgot", async (req, res) => {
     if (!mailer.enabled) return fail(res, 501, "RESET_DISABLED", "password reset by email is not configured");
-    if (forgotIpLimit.hit(req.ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
+    if (forgotIpLimit.hit(clientIp(req))) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
     const email = cleanEmail(req.body?.email);
     if (!email) return fail(res, 400, "INVALID_EMAIL", "a valid email is required");
     if (forgotEmailLimit.hit(email)) return fail(res, 429, "RATE_LIMITED", "too many codes, try later");
@@ -343,21 +368,27 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
   });
 
   router.post("/password/reset", async (req, res) => {
-    if (resetIpFails.blocked(req.ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
+    const ip = clientIp(req);
+    if (resetIpFails.blocked(ip)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
     const email = cleanEmail(req.body?.email);
     const code = String(req.body?.code || "").replace(/\D/g, "");
     const password = req.body?.password;
     const problem = passwordProblem(password);
     if (problem) return fail(res, 400, problem);
 
-    const record = email && code.length === 6 ? await store.getResetCode(email) : null;
-    const valid = !!record && record.expiresAt > Date.now() && record.attempts < RESET_MAX_TRIES
-      && sameHex(record.codeHash, hashCode(email, code));
-    if (!valid) {
-      resetIpFails.hit(req.ip);
-      if (record) await store.bumpResetAttempts(email);
+    resetIpFails.hit(ip);
+    let codeHash = null;
+    try {
+      codeHash = email && code.length === 6 ? await store.takeResetTry(email, RESET_MAX_TRIES) : null;
+    } catch (err) { // the database didn't answer: not a wrong code
+      resetIpFails.undo(ip);
+      throw err;
+    }
+    if (!codeHash || !sameHex(codeHash, hashCode(email, code))) {
+      securityLog("wrong or expired password reset code", ip);
       return fail(res, 400, "INVALID_CODE", "the code is wrong or expired");
     }
+    resetIpFails.undo(ip);
     await store.deleteResetCode(email);
     const found = await store.findPasswordAccount(email);
     if (!found) return fail(res, 400, "INVALID_CODE", "the code is wrong or expired");
@@ -376,10 +407,17 @@ function authRouter(sockets, { verify = verifyWithGoogle, mailer = createMailer(
     if (changeFails.blocked(user.userId)) return fail(res, 429, "RATE_LIMITED", "too many attempts, try later");
     const problem = passwordProblem(req.body?.newPassword);
     if (problem) return fail(res, 400, problem);
-    const stored = await store.getPasswordHash(user.userId);
-    if (!stored) return fail(res, 400, "NO_PASSWORD", "this account has no password yet");
-    if (!(await verifyPassword(String(req.body?.currentPassword || "-"), stored))) {
-      changeFails.hit(user.userId);
+    changeFails.hit(user.userId);
+    let wrong = false;
+    try {
+      const stored = await store.getPasswordHash(user.userId);
+      if (!stored) return fail(res, 400, "NO_PASSWORD", "this account has no password yet");
+      wrong = !(await verifyPassword(String(req.body?.currentPassword || "-"), stored));
+    } finally {
+      if (!wrong) changeFails.undo(user.userId);
+    }
+    if (wrong) {
+      securityLog("wrong current password", clientIp(req), `for account ${user.userId}`);
       return fail(res, 401, "INVALID_CREDENTIALS", "the current password is wrong");
     }
     await store.setPasswordHash(user.userId, await hashPassword(req.body.newPassword));

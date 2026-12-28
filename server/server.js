@@ -12,7 +12,8 @@ const aiRouter = require("./ai");
 const pairingRouter = require("./pairing");
 const authRouter = require("./auth");
 const { createNotifier, pushRouter } = require("./notify");
-const { slidingWindow } = require("./rate-limit");
+const { slidingWindow, clientIp } = require("./rate-limit");
+const { securityLog } = require("./security-log");
 const { startKeepAlive } = require("./keep-alive");
 const { startMailKeyCheck } = require("./mail");
 const { testersRouter } = require("./testers");
@@ -80,7 +81,19 @@ const io = new Server(server, {
 const notifier = createNotifier({ io });
 const sockets = attachSockets(io, notifier);
 
-app.set("trust proxy", 1); // Render/Railway/Fly sit behind a proxy; needed for req.ip
+app.set("trust proxy", 1); // behind a proxy; per-person limits use clientIp() (rate-limit.js), not req.ip
+app.disable("x-powered-by");
+/* This server only answers data: nothing it sends should be run, framed or guessed to be another type. */
+app.use((_req, res, next) => {
+  res.set({
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
+    "Referrer-Policy": "no-referrer",
+    "Strict-Transport-Security": "max-age=31536000",
+  });
+  next();
+});
 app.use(cors(corsOptions));
 app.use("/api/ai", aiRouter()); // before the global parser: chat history needs a larger body limit
 app.use(express.json({ limit: "10kb" }));
@@ -110,10 +123,10 @@ function requireDb(_req, res, next) {
 }
 
 /* Account creation: 20 per IP per hour. */
-const registerLimit = slidingWindow({ limit: 20, windowMs: 60 * 60 * 1000 });
+const registerLimit = slidingWindow({ limit: 20, windowMs: 60 * 60 * 1000, name: "guest sign-ups" });
 
 app.post("/api/register", requireDb, async (req, res) => {
-  if (registerLimit.hit(req.ip)) return res.status(429).json({ error: "too many accounts, try later" });
+  if (registerLimit.hit(clientIp(req))) return res.status(429).json({ error: "too many accounts, try later" });
   const username = typeof req.body?.username === "string" ? req.body.username.trim().slice(0, 30) : "";
   if (!username) return res.status(400).json({ error: "username is required" });
   const { user, token, listId } = await store.createUser(username);
@@ -126,10 +139,10 @@ app.post("/api/register", requireDb, async (req, res) => {
  * tells them nothing more. 8-character codes and 30 lookups per IP per 10 minutes keep
  * guessing codes pointless.
  */
-const invitePreviewLimit = slidingWindow({ limit: 30, windowMs: 10 * 60 * 1000 });
+const invitePreviewLimit = slidingWindow({ limit: 30, windowMs: 10 * 60 * 1000, name: "invite code lookups" });
 
 app.get("/api/invite/:code", requireDb, async (req, res) => {
-  if (invitePreviewLimit.hit(req.ip)) return res.status(429).json({ error: "too many requests, try later" });
+  if (invitePreviewLimit.hit(clientIp(req))) return res.status(429).json({ error: "too many requests, try later" });
   const listId = await store.findListIdByCode(req.params.code);
   const list = listId && (await store.getList(listId));
   if (!list) return res.status(404).json({ error: "invalid code", code: "INVALID_CODE" });
@@ -150,6 +163,12 @@ app.get("/api/me", requireDb, async (req, res) => {
   res.json({ user, account: await store.getAccountInfo(user.userId), lists: await store.getListsForUser(user.userId) });
 });
 
+const adminRefusals = slidingWindow({ limit: 5, windowMs: 15 * 60 * 1000 }); // only keeps the log short
+function refusedAdmin(req, why) {
+  const ip = clientIp(req);
+  if (!adminRefusals.hit(ip)) securityLog("refused admin request", ip, why);
+}
+
 /*
  * RBAC guard for /api/admin/*. Passes:
  *   - a dashboard session token (from /api/admin/login), or
@@ -167,8 +186,14 @@ async function requireAdmin(req, res, next) {
     return res.set("Retry-After", "3").status(503).json({ error: "server is starting, try again", code: "SERVER_UNAVAILABLE" });
   }
   const user = await store.findUserByToken(token);
-  if (!user) return res.status(401).json({ error: "admin session invalid or expired", code: "ADMIN_UNAUTHORIZED" });
-  if (!user.isAdmin) return res.status(403).json({ error: "forbidden: owner only", code: "FORBIDDEN" });
+  if (!user) {
+    refusedAdmin(req, "with an unknown or expired session");
+    return res.status(401).json({ error: "admin session invalid or expired", code: "ADMIN_UNAUTHORIZED" });
+  }
+  if (!user.isAdmin) {
+    refusedAdmin(req, `from account ${user.userId}, which isn't the owner`);
+    return res.status(403).json({ error: "forbidden: owner only", code: "FORBIDDEN" });
+  }
   req.admin = { via: "owner", user };
   next();
 }
